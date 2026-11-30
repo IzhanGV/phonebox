@@ -54,8 +54,8 @@ W.clock = {
 
 W.weather = {
   needs: ['weather'],
-  create(box) {
-    const wx = wxBlock();
+  create(box, { o }) {
+    const wx = wxBlock({ humidity: o.humidity === true });
     box.append(wx);
     return { update: () => wx.update() };
   },
@@ -111,6 +111,7 @@ W.media = {
   needs: ['state', 'fast', 'media'], // 'media': the agent reads the players every second while this is on screen
   create(box, { o }) {
     box.innerHTML = mediaHtml();
+    box.classList.toggle('media-centered', o.align === 'center');
     const q = (s) => box.querySelector(s);
     // option "skip": jump back or ahead in whatever plays (a video as much as a song), when the player can seek
     const skips = o.skip === true ? [-30, -10, 10, 30].map((sec) => {

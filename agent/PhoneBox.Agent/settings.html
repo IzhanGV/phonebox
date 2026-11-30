@@ -243,6 +243,8 @@ table.items td.val { font-family: Consolas, monospace; font-size: 12px; max-widt
   border: 2px solid color-mix(in srgb, var(--k) 45%, transparent); user-select: none;
 }
 .key .ki { font-size: 26px; line-height: 1; }
+/* the picture the user uploaded for the key, in place of the emoji, at the emoji's own size */
+.key .ki img { width: 1em; height: 1em; object-fit: contain; display: block; }
 .key .kl { font-size: 12.5px; font-weight: 500; max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .key.sel { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
 .key.add { background: transparent; color: var(--muted); border: 2px dashed var(--line); }
@@ -815,6 +817,17 @@ nav a.on::before { color: var(--accent); }
       </div>
 
       <div class="card">
+        <h3 data-i18n="s.slack.title">Slack</h3>
+        <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="slack.enabled" aria-labelledby="slackEnabledLabel"><span></span></label> <span id="slackEnabledLabel" data-i18n="s.slack.enable">Connect Slack (for the Slack widget)</span></div>
+        <p class="hint" style="margin:0 0 12px" data-i18n="s.slack.hint">Create a Slack app of your own from the manifest in docs/SLACK.md, install it to your workspace and paste its User OAuth Token (it starts with xoxp-). The token is write-only: this page never shows it again. It stays on this computer, goes only to slack.com and never to the phone or the log. Step by step: docs/SLACK.md.</p>
+        <div class="grid2">
+          <div class="field"><label for="slackToken" data-i18n="s.slack.token">User OAuth Token</label><input id="slackToken" type="password" autocomplete="new-password" spellcheck="false" placeholder="xoxp-…">
+            <button class="btn sm" id="slackTokenRemove" data-i18n="s.slack.removeToken" hidden>Remove the saved token</button></div>
+        </div>
+        <p id="slackScopes" hidden role="status" style="margin:8px 0 0;font-size:13px;color:var(--warn)"></p>
+      </div>
+
+      <div class="card">
         <h3 data-i18n="s.obs.title">OBS Studio</h3>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="obs.enabled"><span></span></label> <span data-i18n-html="s.obs.enable">Connect to OBS (for the <b>OBS</b> widget, the On air widget and rules)</span></div>
         <p class="hint" style="margin:0 0 12px" data-i18n-html="s.obs.hint">In OBS: Tools › WebSocket Server Settings › <i>Enable WebSocket server</i>; copy the password from <i>Show Connect Info</i>.</p>
@@ -1055,6 +1068,11 @@ nav a.on::before { color: var(--accent); }
         <label class="check"><input type="checkbox" data-bind="opencode.shareSessionTitles"> <span data-i18n="s.opencode.shareSessionTitles">Show OpenCode session titles on the phone (OpenCode draws them from the conversation)</span></label>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="opencode.watchWsl"><span></span></label> <span data-i18n="s.opencode.watchWsl">Also watch OpenCode in WSL</span></div>
         <div class="field" style="max-width:260px"><label data-i18n="s.opencode.countdown">Seconds before Allow always can be pressed (0 = at once)</label><input type="number" min="0" max="60" data-bind="opencode.alwaysCountdownSec" data-type="int"></div>
+
+        <div class="row" style="margin:14px 0 8px"><b style="min-width:92px">Pi</b><button class="btn" id="piHookBtn" data-i18n="s.claude.installHook">Install hook</button><span class="hint" id="piHookState"></span></div>
+        <p class="hint" style="margin:-2px 0 12px" data-i18n="s.pi.approvalsHint">Every bash, write and edit tool call reaches the phone, a read-only command like pwd included. With no phone, no answer, or PhoneBox closed, the call goes ahead as usual. Install hook writes a small Pi extension into each agent folder it finds; Remove hook deletes it.</p>
+        <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="pi.phoneApprovals" aria-labelledby="piAskOnPhoneLabel"><span></span></label> <span id="piAskOnPhoneLabel" data-i18n="s.pi.askOnPhone">Ask on the phone for Pi</span></div>
+        <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="gentleShell.phoneApprovals" aria-labelledby="gentleShellAskOnPhoneLabel"><span></span></label> <span id="gentleShellAskOnPhoneLabel" data-i18n="s.gentleShell.askOnPhone">Ask on the phone for Gentle Shell</span></div>
       </div>
 
       <div class="card">
@@ -1456,6 +1474,8 @@ function setPath(o, p, v) {
   a[ks.at(-1)] = v;
 }
 function changed() {
+  const page = cfg.pages?.[selPage];
+  if (page) fitLandscapeFallbacks(page);
   const dirty = JSON.stringify(cfg) !== saved;
   $('save').disabled = !dirty;
   $('revert').disabled = !dirty;
@@ -1483,14 +1503,14 @@ const editorScreen = () => EDITOR_SCREENS[editorScreenId === 'upright' || tablet
 const uprightOn = () => editorScreen().upright === true;
 // The cells a widget takes on the screen being edited: its own x/y/w/h, or its place on the page's upright layout
 // (null when it is left off that layout).
-const place = (w) => (uprightOn() ? w.upright || null : w);
+const place = (w) => uprightOn() ? w.upright || null : gridLib.landscapePlace(w);
 
 // The panel's grid rules (grid.js, served next to the panel), loaded before the first render: the editor's
 // automatic Upright view is the panel's own packing, not a copy of it.
 let gridLib = null;
 // A page has its own upright layout when it says so and at least one known widget has a place on it, as on the panel. Otherwise the panel
 // packs it automatically (main.js buildLayout), so the editor shows that too.
-const ownUpright = (page) => page?.upright === true && (page.widgets || []).some((w) => catalog.widgets.some((cw) => cw.type === w.type) && gridLib.uprightPlace(w));
+const ownUpright = (page) => gridLib.hasUprightLayout(page, (w) => catalog.widgets.some((cw) => cw.type === w.type));
 // The upright screen the editor stands for: the preview phone (or an 800 × 1280 tablet) held upright.
 function uprightScreen() {
   const v = previewViewport(EDITOR_SCREENS.upright), opts = { tabletRows: tabletRowsOn() };
@@ -1531,7 +1551,7 @@ function dropUpright(page) {
   delete page.upright;
   for (const w of page.widgets || []) delete w.upright;
 }
-/** After a widget left the upright layout or the page: with no widget on it, the page goes back to automatic. */
+/** With no widget on its own upright layout, the page goes back to automatic. */
 function tidyUpright(page) {
   if (page.upright === true && !ownUpright(page)) dropUpright(page);
 }
@@ -1708,27 +1728,49 @@ function freeSpot(page, ww, hh, minW, minH, cols = gridCols(), rows = gridRows()
           if (!overlaps(page, null, x, y, w2, h2, at)) return { x, y, w: w2, h: h2 };
   return null;
 }
+/** Give older panels usable landscape coordinates for widgets they do not know to leave off. */
+function fitLandscapeFallbacks(page) {
+  const hidden = page.widgets.filter((w) => w.landscapeHidden === true);
+  if (!hidden.length) return;
+  const cols = catalog.cols || 12, rows = catalog.rows || 6;
+  const maxRows = tabletRowsOn() ? catalog.maxRows || 18 : rows;
+  const occupied = { widgets: page.widgets.filter((w) => w.landscapeHidden !== true) };
+  const position = (w) => w;
+  for (const w of hidden) {
+    if (w.x + w.w <= cols && w.y + w.h <= maxRows && !overlaps(occupied, w, w.x, w.y, w.w, w.h, position)) {
+      occupied.widgets.push(w);
+      continue;
+    }
+    const spot = (w.h <= rows ? freeSpot(occupied, w.w, w.h, w.w, w.h, cols, rows, position) : null)
+      || (maxRows > rows && w.h <= maxRows ? freeSpot(occupied, w.w, w.h, w.w, w.h, cols, maxRows, position) : null);
+    if (spot) {
+      Object.assign(w, spot);
+      occupied.widgets.push(w);
+    } else {
+      w.x = 0;
+      w.y = 0;
+    }
+  }
+}
 /** A free spot on the page's own upright layout for a widget of this landscape size (as wide as fits, area kept). */
 function uprightSpot(page, ww, hh, minW, minH, at = (o) => gridLib.uprightPlace(o)) {
   const cols = EDITOR_SCREENS.upright.cols, rows = EDITOR_SCREENS.upright.rows, size = gridLib.portraitSize({ w: ww, h: hh }, cols);
   return freeSpot(page, size.w, size.h, minW, minH, cols, rows, at);
 }
-/**
- * A spot for a new or copied widget on both layouts: the landscape page (the screen being edited, or the landscape
- * page while upright is) and, on a page with its own upright layout, that one too (left off it when it is full). On
- * an automatic upright layout the packing places it by itself.
- */
+/** Add to landscape, then to a custom upright layout if it has room. Automatic upright packs it itself. */
 function newWidgetSpot(page, ww, hh, minW, minH) {
   let spot;
   if (!uprightOn()) spot = freeSpot(page, ww, hh, minW, minH);
   else {
-    // the landscape rows every screen shows first; rows below them only when a tablet shows them (More rows on a
-    // tablet), since a phone in landscape never would
-    const land = (o) => o, cols = catalog.cols || 12;
-    spot = freeSpot(page, ww, hh, minW, minH, cols, catalog.rows || 6, land)
-      || (tabletRowsOn() ? freeSpot(page, ww, hh, minW, minH, cols, catalog.maxRows || 18, land) : null);
+    const landscape = gridLib.landscapePlace, cols = catalog.cols || 12;
+    // Prefer the landscape rows a phone can show before trying extra tablet rows.
+    spot = freeSpot(page, ww, hh, minW, minH, cols, catalog.rows || 6, landscape)
+      || (tabletRowsOn() ? freeSpot(page, ww, hh, minW, minH, cols, catalog.maxRows || 18, landscape) : null);
   }
-  if (spot && ownUpright(page)) spot.upright = uprightSpot(page, ww, hh, minW, minH);
+  if (spot && ownUpright(page)) {
+    const upright = uprightSpot(page, ww, hh, minW, minH);
+    if (upright) spot.upright = upright;
+  }
   return spot;
 }
 
@@ -1742,6 +1784,7 @@ function fitPages(pages) {
     p.widgets = (Array.isArray(p.widgets) ? p.widgets : []).filter((w) => w && typeof w === 'object' && !Array.isArray(w) && typeof w.type === 'string');
     for (const w of p.widgets) {
       if (typeof w.id !== 'string') w.id = '';
+      if (w.landscapeHidden !== true) delete w.landscapeHidden;
       const d = widgetDef(w.type);
       const cols = catalog.cols || 12, rows = catalog.maxRows || 18;
       w.w = gridNum(w.w, Math.min(d.minW, cols), cols, d.w);
@@ -1755,8 +1798,9 @@ function fitPages(pages) {
         u.x = gridNum(u.x, 0, uc - u.w, 0); u.y = gridNum(u.y, 0, ur - u.h, 0);
       }
     }
-    // like the panel, a page whose widgets have no upright place is arranged automatically upright
-    if (p.upright !== true || !p.widgets.some((w) => w.upright)) delete p.upright;
+    const placed = p.widgets.some((w) => w.upright);
+    if (p.upright !== true || !placed) delete p.upright;
+    fitLandscapeFallbacks(p);
   }
   return list;
 }
@@ -2068,6 +2112,7 @@ function applyEditorScreen() {
     for (const b of seg.children) {
       b.hidden = !tabletRowsOn() && (b.dataset.screen === 'tablet' || b.dataset.screen === 'wide');
       b.classList.toggle('on', b.dataset.screen === shown);
+      b.setAttribute('aria-pressed', String(b.dataset.screen === shown));
       // without the tablet screens the choice is just landscape or upright
       if (b.dataset.screen === 'phone') {
         b.dataset.i18n = tabletRowsOn() ? 's.pages.screen.phone' : 's.pages.screen.landscape';
@@ -2108,7 +2153,7 @@ function renderCanvas(plan = null) {
   canvas.classList.toggle('auto', upright && !own);
   p.widgets.forEach((w, i) => {
     const at = pos ? pos.get(w) : place(w);
-    if (!at) { if (upright) left.push(i); return; }
+    if (!at) { left.push(i); return; }
     if (at.x >= cols || at.y >= rows) { hidden++; return; }
     const ww = Math.min(at.w, cols - at.x), hh = Math.min(at.h, rows - at.y);
     const d = widgetDef(w.type);
@@ -2155,14 +2200,18 @@ function renderCanvas(plan = null) {
   // screen does not have. A tap puts one in the first free spot of the page's own layout, starting it if needed.
   const off = $('uprightOff');
   off.hidden = !left.length;
-  off.replaceChildren(...(left.length ? [h('span', { class: 'hint' }, t('s.pages.uprightLeftOff')), ...left.map((i) => {
+  off.replaceChildren(...(left.length ? [h('span', { class: 'hint' }, t(upright ? 's.pages.uprightLeftOff' : 's.pages.landscapeLeftOff')), ...left.map((i) => {
     const w = p.widgets[i], d = widgetDef(w.type);
     return h('button', { class: 'btn sm', onclick: () => {
-      const start = ownUpright(p) ? null : uprightPlan(p);
-      const spot = uprightSpot(p, w.w, w.h, d.minW, d.minH, start ? (o) => start.get(o) || null : undefined);
+      const start = upright && !ownUpright(p) ? uprightPlan(p) : null;
+      const spot = upright
+        ? uprightSpot(p, w.w, w.h, d.minW, d.minH, start ? (o) => start.get(o) || null : undefined)
+        : freeSpot(p, w.w, w.h, d.minW, d.minH);
       if (!spot) { toast(t('s.js.noFreeSpace'), true); return; }
       if (start) applyUpright(p, start);
-      w.upright = spot; selWidget = i; changed(); renderCanvas(); renderInspector();
+      if (upright) w.upright = spot;
+      else { Object.assign(w, spot); delete w.landscapeHidden; }
+      tidyUpright(p); selWidget = i; changed(); renderCanvas(); renderInspector();
     } }, rich(`${d.icon} ${d.name}`));
   })] : []));
 }
@@ -2254,10 +2303,10 @@ function addWidget(d) {
   const p = curPage();
   const spot = newWidgetSpot(p, d.w, d.h, d.minW, d.minH);
   if (!spot) { toast(t('s.js.noFreeSpace'), true); return; }
-  if (!spot.upright) delete spot.upright;
   p.widgets.push({ id: '', type: d.type, ...spot, options: defaultOptions(d.type) });
+  tidyUpright(p);
   selWidget = p.widgets.length - 1;
-  renderCanvas(); renderInspector(); renderTabsOnly(); changed();
+  changed(); renderCanvas(); renderInspector(); renderTabsOnly();
   $('pageTabs').querySelectorAll('.pt-n')[selPage].textContent = p.widgets.length;
 }
 
@@ -2289,21 +2338,27 @@ function renderInspector() {
     h('div', { class: 'row', style: { justifyContent: 'space-between', marginBottom: '8px' } },
       h('h3', { style: { margin: 0 } }, rich(`${d.icon} ${d.name}`)),
       h('div', { class: 'row', style: { gap: '6px' } },
-        ...(uprightOn() && at ? [h('button', { class: 'btn sm', title: t('s.js.leaveOffUprightHint'), onclick: () => {
-          const start = autoPlan();
-          if (start) applyUpright(p, start);
-          delete w.upright;
-          tidyUpright(p); // the last widget off: the page is arranged automatically again
-          renderCanvas(); renderInspector(); changed();
-        } }, t('s.js.leaveOffUpright'))] : []),
+        ...(at ? [h('button', { class: 'btn sm', title: uprightOn() && gridLib.landscapePlace(w) ? t('s.js.leaveOffUprightHint') : undefined, onclick: () => {
+          if (uprightOn()) {
+            const start = autoPlan();
+            if (start) applyUpright(p, start);
+            delete w.upright;
+          } else w.landscapeHidden = true;
+          tidyUpright(p);
+          selWidget = -1;
+          changed(); renderCanvas(); renderInspector();
+        } }, t(uprightOn() ? 's.js.leaveOffUpright' : 's.js.leaveOffLandscape'))] : []),
         h('button', { class: 'btn sm', onclick: () => {
           const spot = newWidgetSpot(p, w.w, w.h, d.minW, d.minH);
           if (!spot) { toast(t('s.js.noFreeSpaceCopy'), true); return; }
           const copy = { ...JSON.parse(JSON.stringify(w)), id: '', ...spot };
           if (!spot.upright) delete copy.upright;
-          p.widgets.push(copy); selWidget = p.widgets.length - 1; renderCanvas(); renderInspector(); changed();
+          delete copy.landscapeHidden;
+          p.widgets.push(copy); tidyUpright(p); selWidget = p.widgets.length - 1; changed(); renderCanvas(); renderInspector();
         } }, t('s.js.dup')),
-        h('button', { class: 'btn sm danger', onclick: () => { p.widgets.splice(selWidget, 1); tidyUpright(p); selWidget = -1; renderCanvas(); renderInspector(); changed(); } }, t('s.js.remove')))),
+        h('button', { class: 'btn sm danger', onclick: () => {
+          p.widgets.splice(selWidget, 1); tidyUpright(p); selWidget = -1; changed(); renderCanvas(); renderInspector();
+        } }, t('s.js.remove')))),
     h('p', { class: 'hint', style: { margin: '0 0 12px' } }, d.desc),
     ...d.options.filter((o) => optionShown(w, d, o)).flatMap((o) => [...(o.section ? [h('h4', { class: 'opt-section' }, o.section)] : []), optionField(w, o)]),
     tapPageField(w, p),
@@ -3314,6 +3369,30 @@ $('mqttPassword').oninput = () => {
   changed();
 };
 $('mqttPasswordRemove').onclick = () => { cfg.mqtt.password = ''; $('mqttPassword').value = ''; renderMqtt(); changed(); };
+// Slack: the token is write-only like the MQTT password ("tokenSet" instead); "Remove" sends an empty one
+function renderSlack() {
+  const saved = !!cfg.slack.tokenSet && cfg.slack.token !== '';
+  $('slackToken').value = typeof cfg.slack.token === 'string' ? cfg.slack.token : '';
+  $('slackToken').placeholder = saved ? '••••••••' : 'xoxp-…';
+  $('slackTokenRemove').hidden = !saved;
+}
+$('slackToken').oninput = () => {
+  if ($('slackToken').value) cfg.slack.token = $('slackToken').value;
+  // emptied again: the stored one stays, unless it was removed first (Remove is hidden then) and stays removed
+  else if (cfg.slack.tokenSet && $('slackTokenRemove').hidden) cfg.slack.token = '';
+  else delete cfg.slack.token;
+  changed();
+};
+$('slackTokenRemove').onclick = () => { cfg.slack.token = ''; $('slackToken').value = ''; renderSlack(); changed(); };
+// a token with scopes outside the manifest: the agent lists them in /api/slack/scopes (local only) once it has asked Slack about the token
+async function renderSlackScopes() {
+  if (document.hidden || !cfg?.slack) return;
+  let extra = [];
+  try { if (cfg.slack.enabled) extra = (await (await fetch('/api/slack/scopes', { cache: 'no-store' })).json())?.extraScopes || []; } catch (_) {}
+  $('slackScopes').textContent = extra.length ? t('s.slack.extraScopes', { scopes: extra.join(', ') }) : '';
+  $('slackScopes').hidden = !extra.length;
+}
+setInterval(renderSlackScopes, 10000);
 const mqttError = (kind) => t('s.mqtt.err.' + (['dns', 'refused', 'timeout'].includes(kind) ? 'network' : ['tls', 'auth', 'config'].includes(kind) ? kind : 'other'));
 let mqttTestedAt = 0;
 $('mqttTest').onclick = async () => {
@@ -3623,11 +3702,16 @@ function renderClaudeHookTargets(targets) {
   const box = $('claudeHookTargets');
   box.hidden = targets.length < 2;
   if (box.hidden) return;
-  const state = (x) => !x.exists ? t('s.claude.hookTargetMissing') : x.installed ? '✓' : t('s.claude.notInstalled');
+  // a stopped distro's file is not read (that would start the distro), so it says so instead of a ✓
+  const state = (x) => !x.exists ? t('s.claude.hookTargetMissing') : x.running === false ? t('s.claude.hookTargetStopped')
+    : x.installed ? '✓' : t('s.claude.notInstalled');
   box.replaceChildren(h('div', {}, t('s.claude.hookTargets')),
     h('ul', { style: 'margin:4px 0 6px;padding-left:18px' }, ...targets.map((x) => h('li', {},
       x.label ? x.label + ' · ' : '', h('code', {}, x.path), ' — ', state(x)))),
-    h('div', {}, t('s.claude.hookRemoveFirst')));
+    // the note is about the extra accounts; WSL distros' files are remembered, so Remove still finds them
+    targets.some((x, i) => i > 0 && !x.wsl) ? h('div', {}, t('s.claude.hookRemoveFirst')) : '',
+    // with WSL's default NAT networking the hooks cannot reach the agent on 127.0.0.1
+    targets.some((x) => x.wsl) ? h('div', {}, t('s.claude.wslHookHint')) : '');
 }
 // Extra Claude Code accounts: blank rows are dropped by the agent when saving
 function renderClaudeDirs() {
@@ -4018,14 +4102,103 @@ function dragSort(el, arr, done) {
 }
 
 // ---------------------------------------------------------------- shortcuts
+// The picture the user uploaded for each shortcut, by id: its card shows it instead of the emoji, as the phone's key
+// already does. Asked for once and kept — fetch(), not an <img src>, because most shortcuts have no upload at all and a
+// 404 from an <img> would log a console error — and dropped when an upload is added or removed, or the settings reload.
+const deckPics = new Map(); // id -> { url } once it arrived, absent while in flight, { none: true } when there is no upload
+// Which shortcuts have an upload, from the agent's own answer (/api/config's iconUpload, the fact the phone's own keys
+// read): a shortcut without one is not asked for at all, so the browser logs no 404 for it on every load, save, Revert
+// and Apply JSON. Kept with the pictures, and dropped with them when the settings are re-read.
+let deckUploads = null; // promise of a Map id -> bool; undefined when the agent could not say, and every card asks
+function forgetDeckPics() {
+  for (const p of deckPics.values()) if (p.url) URL.revokeObjectURL(p.url);
+  deckPics.clear();
+  deckUploads = null;
+}
+function forgetDeckPic(id) {
+  const p = deckPics.get(id);
+  if (p?.url) URL.revokeObjectURL(p.url);
+  deckPics.delete(id);
+  deckUploads = null; // this shortcut's upload just changed: the list is stale
+}
+/** The agent's shortcuts that have an upload, asked for once per settings read. */
+function deckUploadsKnown() {
+  deckUploads ??= fetch('/api/config')
+    .then(async (res) => {
+      if (!res.ok) return undefined;
+      const j = await res.json().catch(() => null);
+      const list = j?.config?.shortcuts;
+      return Array.isArray(list) ? new Map(list.map((x) => [x.id, x.iconUpload === true])) : undefined;
+    })
+    .catch(() => undefined);
+  return deckUploads;
+}
+/** Puts a card's uploaded picture in place, and the emoji back when the browser cannot decode what the agent sent: a
+ *  damaged file or an SVG it refuses still arrives as a 200, and every later render would show the broken glyph. */
+function paintDeckPicture(ki, s, url) {
+  const img = h('img', { src: url, alt: '', onerror: () => {
+    URL.revokeObjectURL(url);
+    // the emoji goes back only into a card this image still fills: an error arrives late, and a repaint puts the next
+    // picture in the same element, where the error of the picture it replaced must not take its place
+    if (img.parentNode === ki) ki.replaceChildren(rich(s.icon || '•'));
+    // the absence is recorded only while the entry still belongs to this picture: a picture replaced, removed or
+    // reloaded meanwhile has its own entry (or one still on its way), which must keep it
+    if (deckPics.get(s.id)?.url !== url) return;
+    deckPics.set(s.id, { none: true });
+  } });
+  ki.replaceChildren(img);
+}
+/** Fills a card's .ki with the shortcut's emoji, and then with its uploaded picture when the agent has one. */
+function paintDeckIcon(ki, s) {
+  ki.replaceChildren(rich(s.icon || '•'));
+  if (!s.id) return;
+  const known = deckPics.get(s.id);
+  if (known) {
+    if (known.url) paintDeckPicture(ki, s, known.url);
+    else if (known.waiting) known.waiting.add(ki); // rebuilt while the picture was on its way: paint this one too
+    return;
+  }
+  const mine = { waiting: new Set([ki]) };
+  deckPics.set(s.id, mine);
+  const paint = (url) => { for (const k of mine.waiting) if (k.isConnected) paintDeckPicture(k, s, url); };
+  // only a shortcut the agent says has an upload is asked for: a request for one that has none is a 404 it answers, and
+  // the browser logs it, on every render. An agent that cannot say leaves the grid asking as it did before.
+  deckUploadsKnown().then((uploads) => {
+    if (deckPics.get(s.id) !== mine) return; // replaced or removed while this was in flight
+    if (uploads?.get(s.id) === false) { deckPics.set(s.id, { none: true }); return; }
+    // upload=true: only a picture the user chose replaces the emoji here; a program's own icon never does
+    return fetch(`/api/shortcuts/icon?id=${encodeURIComponent(s.id)}&upload=true`).then(async (res) => {
+      if (deckPics.get(s.id) !== mine) return; // replaced or removed while this was in flight
+      if (!res.ok) {
+        // a 404 is the agent saying this key has no upload; any other status may pass, so the next card asks again
+        if (res.status === 404) deckPics.set(s.id, { none: true }); else deckPics.delete(s.id);
+        return;
+      }
+      const url = URL.createObjectURL(await res.blob());
+      if (deckPics.get(s.id) !== mine) { URL.revokeObjectURL(url); return; }
+      deckPics.set(s.id, { url });
+      paint(url);
+    }).catch(() => { if (deckPics.get(s.id) === mine) deckPics.delete(s.id); });
+  });
+}
+/** Repaints one shortcut's card after its icon was uploaded or removed, without rebuilding the grid (and losing focus). */
+function repaintDeckIcon(id) {
+  const i = cfg.shortcuts.findIndex((x) => x.id === id);
+  const k = i < 0 ? null : $('deck').querySelectorAll('.key:not(.add)')[i];
+  if (!k) return;
+  forgetDeckPic(id);
+  paintDeckIcon(k.querySelector('.ki'), cfg.shortcuts[i]);
+}
 function renderDeck() {
   const deck = $('deck');
   deck.style.setProperty('--cols', deckCols());
   deck.textContent = '';
   cfg.shortcuts.forEach((s, i) => {
+    const ki = h('span', { class: 'ki' }, rich(s.icon || '•'));
+    paintDeckIcon(ki, s);
     const k = h('div', { class: 'key' + (i === selKey ? ' sel' : ''), draggable: 'true', 'data-i': i, style: { '--k': s.color || '#6b7280' },
       onclick: () => { selKey = i; renderDeck(); } },
-      h('span', { class: 'ki' }, rich(s.icon || '•')), h('span', { class: 'kl' }, s.label || '(untitled)'));
+      ki, h('span', { class: 'kl' }, s.label || '(untitled)'));
     k.style.setProperty('--k', s.color || '#6b7280');
     dragSort(k, cfg.shortcuts, (from, to) => { selKey = to; renderDeck(); changed(); });
     deck.append(k);
@@ -4136,6 +4309,7 @@ function customIconField(s) {
         if (!res.ok) throw new Error(j.error || t('s.k.uploadFailed'));
         if (j.version) cfgVersion = j.version;
         toast(t('s.k.iconUploaded'));
+        repaintDeckIcon(s.id);
       } catch (err) { toast(err.message, true); }
       refresh();
     } });
@@ -4152,6 +4326,7 @@ function customIconField(s) {
           if (!res.ok) throw new Error(j.error || t('s.k.removeFailed'));
           if (j.version) cfgVersion = j.version;
           toast(t('s.k.iconRemoved'));
+          repaintDeckIcon(s.id);
         } catch (err) { toast(err.message, true); }
         refresh();
       } }, t('s.k.remove'))),
@@ -4262,7 +4437,8 @@ function renderDeckKeysOnly() {
     const k = keys[i];
     if (!k) return;
     k.style.setProperty('--k', s.color || '#6b7280');
-    k.querySelector('.ki').replaceChildren(rich(s.icon || '•'));
+    // the emoji is the fallback: a card whose uploaded picture arrived keeps the picture
+    if (!deckPics.get(s.id)?.url) k.querySelector('.ki').replaceChildren(rich(s.icon || '•'));
     k.querySelector('.kl').textContent = s.label || '(untitled)';
   });
 }
@@ -4332,11 +4508,25 @@ function renderControlSettings() {
     const b=e.currentTarget;b.disabled=true;try{await fn();}catch(error){toast(error.message,true);}finally{b.disabled=false;}
   }},text);
   root.replaceChildren(h('h3',{},'Control Deck'),h('p',{class:'hint'},t('s.cd.lead')));
+  // Listen to PC audio: which output is captured. A saved output that is not connected stays listed and selected.
+  const listenTo=h('select',{'aria-label':t('s.cd.listenDevice'),onchange:e=>{c.listenDevice=e.target.value;changed();}});
+  // outputs is null while the computer's outputs are not known (loading, a failed read, audio unavailable)
+  const listenFill=(outputs)=>{
+    const cur=c.listenDevice || '';
+    const list=[['',t('s.cd.listenDefault')],...(outputs || []).map(d=>[d.id,d.name])];
+    if(cur && !outputs?.some(d=>d.id===cur))list.push([cur,outputs ? cur+tc(' (not connected)') : cur]);
+    listenTo.replaceChildren(...list.map(([value,text])=>h('option',{value,selected:value===cur},text)));
+  };
+  // only Windows can pick; the section is rebuilt when the computer's system is known
+  const listenField=h('div',{class:'field',hidden:osName!=='windows'},h('label',{},t('s.cd.listenDevice')),listenTo);
+  listenFill(null);
+  if(osName==='windows')fetch('/api/controls/state').then(r=>r.ok?r.json():null)
+    .then(d=>d?.audio?.available && listenFill(d.audio.devices.filter(x=>x.direction==='output'))).catch(()=>{});
   // Linux has its own listening switch (linuxListening): an old Windows-era "allowListening: true" is not taken as consent
   const listen = osName === 'linux'
     ? [field(t('s.cd.audio'),c,'linuxListening','checkbox'),h('p',{class:'hint'},t('s.cd.linuxListeningHint'))]
     : [field(t('s.cd.audio'),c,'allowListening','checkbox')];
-  root.append(...listen,field(t('s.cd.power'),c,'allowPower','checkbox'),field(t('s.cd.radioLogos'),c,'allowOnlineRadioLogos','checkbox'),
+  root.append(...listen,listenField,field(t('s.cd.power'),c,'allowPower','checkbox'),field(t('s.cd.radioLogos'),c,'allowOnlineRadioLogos','checkbox'),
     field(t('s.cd.linuxLevels'),c,'linuxLevels','checkbox'),h('p',{class:'hint'},t('s.cd.linuxLevelsHint')));
   // Spotify wants the redirect address when the app is created, before there is a Client ID: shown from the start (#914)
   const spotify=h('details',{id:'spotifyConn',ontoggle:()=>{spotifyOpen=spotify.open;}},h('summary',{},t('s.cd.spotifyConn')));
@@ -4345,7 +4535,12 @@ function renderControlSettings() {
   const auth=h('p',{class:'hint'},t('s.cd.spotifyAuthHint'));
   spotify.append(field(t('s.cd.clientId'),c,'spotifyClientId'),field(t('s.cd.deviceId'),c,'spotifyDevice'),auth,
     h('p',{class:'hint'},t('s.cd.registerRedirect')+' ',h('code',{class:'cmdline',id:'spotifyRedirect',title:t('s.wh.clickToCopy'),
-      onclick:()=>{navigator.clipboard?.writeText(redirect);toast(t('s.wh.copied'));}},redirect)),
+      onclick:async(e)=>{
+        // "Copied" only when it was; otherwise the address is selected, ready for Ctrl+C
+        const code=e.currentTarget; // null once the await below has let the event finish
+        try{if(!navigator.clipboard)throw new Error();await navigator.clipboard.writeText(redirect);toast(t('s.wh.copied'));}
+        catch(_){const range=document.createRange();range.selectNodeContents(code);const sel=getSelection();sel.removeAllRanges();sel.addRange(range);}
+      }},redirect)),
     btn(t('s.cd.connect'),async()=>{
       // saving rebuilds this section: it stays open, and the sign-in link goes under these buttons, not out of view (#933)
       spotifyOpen=true;
@@ -4354,7 +4549,7 @@ function renderControlSettings() {
       if(slot)slot.replaceChildren(h('a',{href:j.url,target:'_blank',rel:'noopener'},t('s.cd.continueSpotify')));
     }),btn(t('s.cd.checkConn'),async()=>{const j=await request('spotify/state','GET');
       // "Connect Spotify in desktop settings" is the phone's wording; here it just means not connected yet
-      $('spotifyResult').textContent=j.connected?t('s.cd.connected'):(!j.error || /desktop settings/i.test(j.error))?t('s.cd.notConnected'):j.error;}),
+      $('spotifyResult').textContent=j.connected?t('s.cd.connected'):(!j.error || j.error === 'Connect Spotify in desktop settings')?t('s.cd.notConnected'):j.error;}),
     btn(t('s.cd.disconnect'),async()=>{await request('spotify/disconnect');$('spotifyResult').textContent=t('s.cd.disconnected');}),
     h('p',{class:'hint',id:'spotifyResult','aria-live':'polite'}));
   root.append(spotify);
@@ -4826,6 +5021,8 @@ function bindForm() {
   });
   bindCodexBar();
   renderMqtt();
+  renderSlack();
+  renderSlackScopes();
   renderClaudeDirs();
   renderBridge();
   renderClaudeAnswers();
@@ -4941,18 +5138,19 @@ async function loadInfo() {
     $('restartBtn').hidden = !lan.restartNeeded;
     renderUpdate(await (await fetch('/api/update')).json());
     renderWebhooks(lan);
-    const [claudeHook, codexHook, cursorHook, workbuddyHook] = await Promise.all([
+    const [claudeHook, codexHook, cursorHook, workbuddyHook, piHook] = await Promise.all([
       fetch('/api/claude/hook').then((r) => r.json()),
       fetch('/api/codex/hook').then((r) => r.json()),
       fetch('/api/cursor/hook').then((r) => r.json()),
       fetch('/api/workbuddy/hook').then((r) => r.json()),
+      fetch('/api/pi/hook').then((r) => r.json()),
     ]);
     // Cursor's hook can sit in several places (Windows and each running WSL distro): list the ones that have it
     cursorHook.path = (cursorHook.paths || []).filter((p) => p.installed).map((p) => p.path).join(', ');
     renderClaudeHookTargets(claudeHook.paths || []);
     // with other accounts, "Installed in" names the files that have it, like Cursor's
     if ((claudeHook.paths || []).length > 1) claudeHook.path = claudeHook.paths.filter((p) => p.installed).map((p) => p.path).join(', ');
-    for (const [name, hk] of [['claude', claudeHook], ['codex', codexHook], ['cursor', cursorHook], ['workbuddy', workbuddyHook]]) {
+    for (const [name, hk] of [['claude', claudeHook], ['codex', codexHook], ['cursor', cursorHook], ['workbuddy', workbuddyHook], ['pi', piHook]]) {
       $(`${name}HookState`).textContent = hk.installed ? t('s.claude.installedIn', { path: hk.path }) : t('s.claude.notInstalled');
       const btn = $(`${name}HookBtn`);
       btn.dataset.i18n = hk.installed ? 's.claude.removeHook' : 's.claude.installHook';
@@ -4981,8 +5179,12 @@ function fillDefaults() {
     showSeconds: true, weekStart: 'monday', vibrate: true, finishToast: true, finishSound: false, approvalSound: false, finishSoundVolume: 70, volumeKeys: true, artTint: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, proximityWake: true, orientation: 'landscape', tabletRows: false, theme: 'default', accent: '#2dd4bf' })) cfg.display[k] ??= v;
   cfg.charge ??= { enabled: false, min: 50, max: 80, method: 'ha' };
   cfg.steam ??= { enabled: false };
+  cfg.slack ??= { enabled: false };
   cfg.stocks ??= [];
   cfg.workBuddy = { sessions: false, phoneApprovals: false, onlyWhenAway: false, timeoutSec: 90, ...cfg.workBuddy };
+  // Pi and Gentle Shell ask through the same hook; the switches are what tells the two prompts apart
+  cfg.pi = { sessions: false, shareSessionTitles: false, phoneApprovals: false, ...cfg.pi };
+  cfg.gentleShell = { sessions: false, shareSessionTitles: false, phoneApprovals: false, ...cfg.gentleShell };
 }
 
 async function load() {
@@ -4997,6 +5199,7 @@ async function load() {
   // in English that has display.language = "vi" would otherwise render every editor in English and never rebuild them
   if (window.PhoneBoxI18n) applyLanguageUi(cfg.display?.language || 'auto');
   else localizeCatalog();
+  forgetDeckPics(); // the settings were just re-read: an icon may have been uploaded or removed elsewhere
   renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderCharge(); bindForm();
   // the editors fill in the sections and fields they own (feeds, cameras, an action's "enabled", ...), so the
   // baseline is taken after they ran: otherwise a freshly loaded page already counts as unsaved, and Revert can never
@@ -5042,7 +5245,7 @@ async function doSave() {
 }
 
 $('save').onclick = save;
-$('revert').onclick = () => { cfg = JSON.parse(saved); renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); };
+$('revert').onclick = () => { cfg = JSON.parse(saved); forgetDeckPics(); renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); };
 // Over USB this also wakes the phone and brings the panel to the front (adb); over Wi-Fi the phone switches to the
 // page selected in the editor through the live stream.
 $('openPhone').onclick = async () => {
@@ -5132,7 +5335,7 @@ $('restartBtn').onclick = async () => {
   };
   setTimeout(wait, 1500);
 };
-for (const name of ['codex', 'claude', 'cursor', 'workbuddy']) $(`${name}HookBtn`).onclick = async () => {
+for (const name of ['codex', 'claude', 'cursor', 'workbuddy', 'pi']) $(`${name}HookBtn`).onclick = async () => {
   // the agent installs with the saved settings (the seconds to answer, Cursor's "Also watch Cursor in WSL"): an
   // unsaved change would be silently left out
   if (JSON.stringify(cfg) !== saved) { toast(t('s.js.saveFirst'), true); return; }
@@ -5140,7 +5343,7 @@ for (const name of ['codex', 'claude', 'cursor', 'workbuddy']) $(`${name}HookBtn
   const r = await fetch(`/api/${name}/hook`, { method: remove ? 'DELETE' : 'POST' });
   const j = await r.json().catch(() => ({}));
   const successKey = remove ? 's.approvals.hookRemoved' : name === 'codex' ? 's.approvals.codexHookInstalled' : 's.approvals.hookInstalled';
-  r.ok ? toast(t(successKey, { agent: { codex: 'Codex', cursor: 'Cursor', workbuddy: 'WorkBuddy' }[name] || 'Claude Code' }))
+  r.ok ? toast(t(successKey, { agent: { codex: 'Codex', cursor: 'Cursor', workbuddy: 'WorkBuddy', pi: 'Pi' }[name] || 'Claude Code' }))
     : toast(j.error || t('s.approvals.hookError'), true);
   loadInfo();
 };
@@ -5212,6 +5415,7 @@ $('applyJson').onclick = () => {
     cfg = c;
     fillDefaults();
     $('jsonErr').textContent = '';
+    forgetDeckPics();
     renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); toast(t('s.jsonLoaded'));
   }
   catch (e) { $('jsonErr').textContent = e instanceof SyntaxError ? tc('Invalid settings JSON.') : e.message; }
