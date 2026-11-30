@@ -1337,7 +1337,7 @@ html.beat-4 .obs-pill.on .obs-led { box-shadow: 0 0 34px rgba(239, 68, 68, .9); 
 .dcf-label { display: inline-flex; align-items: center; gap: 8px; }
 .dcf-hint b { color: var(--text); }
 .dcf-tabs { flex: none; align-self: flex-start; display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(255, 255, 255, .04); max-width: 100%; overflow-x: auto; }
-.dcf-tab { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 10px; border: none; background: transparent; color: var(--muted); font: inherit; font-size: 15px; font-weight: 600; }
+.dcf-tab { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 10px; border-radius: 10px; border: none; background: transparent; color: var(--muted); font: inherit; font-size: 15px; font-weight: 600; }
 .dcf-tab.on { background: rgba(255, 255, 255, .09); color: var(--text); }
 .dcf-right.chat { overflow: hidden; }
 .dcf-note { padding: 18px 8px; color: var(--muted); font-size: 15px; text-align: center; }
