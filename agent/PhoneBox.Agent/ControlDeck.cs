@@ -83,6 +83,8 @@ public sealed partial class ControlDeck : BackgroundService
         _ptt = new(id => _native.MicrophoneMuted(id),
             (id, muted) => { try { var ok = _native.Device(id, null, muted); Invalidate(); return ok; } catch { return false; } }, () => Environment.TickCount64);
     }
+    /// <summary>The audio devices as the deck last read them (a rule asks which is the default).</summary>
+    internal DeckAudio AudioNow() => Audio();
     private DeckAudio Audio()
     {
         lock (_state)

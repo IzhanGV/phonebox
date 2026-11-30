@@ -165,6 +165,50 @@ table.items td.val { font-family: Consolas, monospace; font-size: 12px; max-widt
 .rule { display: grid; gap: 10px; }
 .rule .line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rule .line > b { font-size: 13px; color: var(--muted); font-weight: 600; min-width: 44px; }
+.rule .line.cond, .rule .line.act { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.rule .line.cond select, .rule .line.cond input, .rule .line.act select, .rule .line.act input { background: var(--panel); }
+.rule .line.act { border-inline-start: 3px solid var(--accent); }
+.rule .line.rcond { margin-inline-start: 22px; }
+.rule .line.rcond .danger { margin-inline-start: auto; }
+.rule .rsentence { margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.rule.on { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
+
+/* how a page appears */
+.showcard .hint { font-size: 12.5px; color: var(--muted); }
+.showcard .warn, .showcard .hint.warn { color: var(--warn); }
+.kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.kind { display: flex; gap: 10px; align-items: center; text-align: start; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--panel-2); cursor: pointer; }
+.kind b { display: block; font-size: 13.5px; }
+.kind small { display: block; font-size: 12px; color: var(--muted); line-height: 1.3; }
+.kind.on, .sizes .size.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.kind:disabled { opacity: .45; cursor: default; }
+/* little drawings of the phone screen */
+.shape { position: relative; flex: 0 0 52px; width: 52px; height: 30px; border-radius: 6px; background: #06080b; border: 1px solid #333b48; overflow: hidden; }
+.shape i { position: absolute; border-radius: 3px; background: #475569; }
+.shape.normal i { top: 5px; bottom: 5px; left: 5px; width: 19px; }
+.shape.normal i + i { left: auto; right: 5px; }
+.shape.popup i { inset: 3px; opacity: .35; }
+.shape.popup i + i { inset: 7px 11px; opacity: 1; background: var(--accent); }
+.shape.layout i { inset: 4px 14px 8px 4px; opacity: .5; }
+.shape.layout i + i { inset: 9px 4px 3px 14px; opacity: 1; background: var(--accent); }
+.shape.size-full i { inset: 0; background: var(--accent); }
+.shape.size-large i { inset: 3px 4px; background: var(--accent); }
+.shape.size-medium i { inset: 6px 10px; background: var(--accent); }
+.sizes { display: flex; gap: 10px; flex-wrap: wrap; }
+.sizes .shape { flex: none; }
+.sizes .size { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--panel-2); cursor: pointer; font-size: 12.5px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.pagerule { margin-top: 10px; }
+.pagerule .card { margin-bottom: 8px; box-shadow: none; }
+.laylist { display: grid; gap: 6px; }
+.lay { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; text-align: start; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; }
+.lay:hover { border-color: var(--accent); }
+.lay small { flex: 1 1 200px; color: var(--muted); }
+.lay.off { opacity: .55; }
+.lay .live { font-size: 12px; color: var(--accent); font-weight: 600; }
+.ptab.sub { margin-inline-start: 14px; }
+.pt-kind { font-size: 12px; color: var(--accent); }
+@media (max-width: 700px) { .kinds { grid-template-columns: 1fr; } .rule .line.rcond { margin-inline-start: 8px; } }
 .rule select, .rule input[type=text], .rule input[type=number] { width: auto; min-width: 0; }
 .rule input.grow { flex: 1 1 180px; }
 .rule.off { opacity: .55; }
@@ -1724,7 +1768,10 @@ function renderPages() {
     const row = h('div', { class: 'ptab' + (i === selPage ? ' on' : '') + (p.enabled === false ? ' off' : ''), draggable: 'true', 'data-i': i,
       onclick: () => { selPage = i; selWidget = -1; renderPages(); } },
       h('span', { class: 'pt-num' }, String(i + 1)), h('span', { class: 'pt-ico' }, rich(p.icon || '◻')), h('span', { class: 'pt-name' }, p.title || '(untitled)'),
+      p.popup === true ? h('span', { class: 'pt-kind', title: t('s.js.popup') }, '❐') : null,
+      p.replaces ? h('span', { class: 'pt-kind', title: t('s.js.layoutOf') }, '⇄') : null,
       h('span', { class: 'pt-n' }, String((p.widgets || []).length)));
+    if (p.replaces) row.classList.add('sub');
     dragSort(row, cfg.pages, (from, to) => { selPage = to; renderPages(); changed(); });
     return row;
   }), h('button', { class: 'btn', style: { width: '100%', marginTop: '8px' }, onclick: () => openTemplates(null) }, t('s.js.newPage')),
@@ -1743,31 +1790,107 @@ function fillHomeSelect() {
   sel.value = cfg.display.homePage || '';
 }
 
-/** When and how a page shows: as a popup, or in another page's place while a rule is active. */
+/** When and how a page shows: in the swipe order, as a popup, or in another page's place while a rule is active. */
 function pageShowEditor(p) {
-  const name = (x) => plain(`${x.icon || ''} ${x.title}`);
+  const name = (x) => plain(`${x.icon || ''} ${x.title || ''}`);
   const bases = cfg.pages.filter((x) => x !== p && x.id && !x.replaces && x.popup !== true);
-  const rules = (cfg.rules || []).filter((r) => r.id);
-  const isBase = !!p.id && cfg.pages.some((x) => x.replaces === p.id);
-  return h('div', { class: 'card' },
-    h('div', { class: 'row', style: { gap: '10px', alignItems: 'center', flexWrap: 'wrap' } },
-      h('label', { class: 'check', title: t('s.js.popupHint') }, h('label', { class: 'switch' },
-        h('input', { type: 'checkbox', checked: p.popup === true, disabled: !!p.replaces || isBase, 'aria-label': t('s.js.popup'), onchange: (e) => {
-          if (e.target.checked) p.popup = true; else delete p.popup;
-          changed(); renderPageEditor();
-        } }), h('span')), t('s.js.popup')),
-      h('span', { class: 'spacer' }),
-      h('label', { class: 'hint', title: t('s.js.layoutOfHint') }, t('s.js.layoutOf'),
-        h('select', { id: 'pageReplaces', disabled: p.popup === true || isBase, onchange: (e) => {
-          if (e.target.value) p.replaces = e.target.value; else { delete p.replaces; delete p.showWhen; }
-          changed(); renderPageEditor();
-        } },
-          h('option', { value: '', selected: !p.replaces }, t('s.js.layoutNone')),
-          ...bases.map((x) => h('option', { value: x.id, selected: x.id === p.replaces }, name(x))))),
-      ...(p.replaces ? [h('label', { class: 'hint' }, t('s.js.layoutRule'),
-        h('select', { id: 'pageShowWhen', onchange: (e) => { p.showWhen = e.target.value || null; changed(); } },
-          h('option', { value: '', selected: !p.showWhen }, t('s.js.layoutPickRule')),
-          ...rules.map((r) => h('option', { value: r.id, selected: r.id === p.showWhen }, r.name || r.id))))] : [])));
+  cfg.rules ??= [];
+  const rules = cfg.rules.filter((r) => r.id);
+  const layouts = p.id ? cfg.pages.filter((x) => x.replaces === p.id) : [];
+  const kind = p.popup === true ? 'popup' : p.replaces ? 'layout' : 'normal';
+  // a rule of its own, ready to be set up right under the page
+  const newRule = (title, extra) => {
+    const r = { id: `${extra.then}-${Date.now().toString(36)}`, name: title, enabled: true, when: 'app-in-front', whileActive: true, ...extra };
+    cfg.rules.push(r);
+    return r.id;
+  };
+  const redraw = () => { changed(); renderPages(); };
+  const pick = (value) => {
+    if (value === kind) return;
+    delete p.popup; delete p.popupSize; delete p.popupCloseSec; delete p.replaces; delete p.showWhen;
+    if (value === 'popup') p.popup = true;
+    if (value === 'layout') p.replaces = bases[0].id;
+    redraw();
+  };
+  const choice = (value, title, hint, blocked) => h('button', { type: 'button', class: 'kind' + (kind === value ? ' on' : ''), 'data-kind': value,
+    'aria-pressed': String(kind === value), disabled: !!blocked, title: blocked || '', onclick: () => pick(value) },
+    h('span', { class: 'shape ' + value, 'aria-hidden': 'true' }, h('i'), h('i')),
+    h('span', {}, h('b', {}, title), h('small', {}, hint)));
+  const own = layouts.length ? t('s.js.kindBlockedLayouts') : '';
+  const parts = [
+    h('h3', {}, t('s.js.howShows')),
+    h('div', { class: 'kinds' },
+      choice('normal', t('s.js.kindNormal'), t('s.js.kindNormalHint')),
+      choice('popup', t('s.js.popup'), t('s.js.kindPopupHint'), own),
+      choice('layout', t('s.js.layoutOf'), t('s.js.kindLayoutHint'), own || (bases.length ? '' : t('s.js.needsBase')))),
+  ];
+
+  if (kind === 'popup') {
+    const size = (v, label) => h('button', { type: 'button', class: 'size' + ((p.popupSize || '') === v ? ' on' : ''), 'data-size': v || 'full',
+      'aria-pressed': String((p.popupSize || '') === v), onclick: () => { if (v) p.popupSize = v; else delete p.popupSize; redraw(); } },
+      h('span', { class: 'shape size-' + (v || 'full'), 'aria-hidden': 'true' }, h('i')), label);
+    const close = (sec) => h('button', { type: 'button', class: (p.popupCloseSec || 0) === sec ? 'on' : '', 'data-sec': sec,
+      onclick: () => { if (sec) p.popupCloseSec = sec; else delete p.popupCloseSec; redraw(); } }, sec ? `${sec} s` : t('s.js.never'));
+    const taps = cfg.pages.flatMap((x) => (x.widgets || []).filter((w) => p.id && w.options?.tapPage === p.id)
+      .map((w) => ({ page: x, label: plain(w.options.title || tc(catalog.widgets.find((c) => c.type === w.type)?.name || w.type)) })));
+    const opening = cfg.rules.map((r, i) => [r, i]).filter(([r]) => p.id && r.then === 'goto' && r.page === p.id);
+    parts.push(
+      h('div', { class: 'opt-section' }, t('s.js.popupSize')),
+      h('div', { class: 'sizes', id: 'popupSize' }, size('', t('s.js.popupFull')), size('large', t('s.js.popupLarge')), size('medium', t('s.js.popupMedium'))),
+      h('div', { class: 'opt-section' }, t('s.js.popupCloseSec')),
+      h('div', { class: 'row' }, h('div', { class: 'seg', id: 'popupClose' }, close(0), close(10), close(30), close(60)),
+        h('input', { id: 'popupCloseSec', type: 'number', min: 0, max: 3600, style: 'width:90px', value: p.popupCloseSec ?? '', placeholder: '0', 'aria-label': t('s.js.popupCloseSec'),
+          oninput: (e) => { if (+e.target.value > 0) p.popupCloseSec = Math.min(3600, Math.round(+e.target.value)); else delete p.popupCloseSec; changed(); },
+          onchange: redraw })),
+      h('div', { class: 'opt-section' }, t('s.js.openedBy')),
+      taps.length ? h('div', { class: 'chips' }, ...taps.map((x) => h('button', { type: 'button', class: 'btn sm',
+        onclick: () => { selPage = cfg.pages.indexOf(x.page); selWidget = -1; renderPages(); } }, `👆 ${name(x.page)} › ${x.label}`))) : null,
+      !taps.length && !opening.length ? h('p', { class: 'hint' }, t('s.js.openedByNothing')) : null,
+      ...opening.map(([r, i]) => h('div', { class: 'pagerule' }, ruleCard(r, i, redraw))),
+      h('button', { class: 'btn sm', id: 'pagePopupRule', type: 'button', onclick: () => {
+        if (!p.id) { toast(t('s.js.saveFirstForId'), true); return; }
+        newRule(p.title, { then: 'goto', page: p.id }); redraw();
+      } }, t('s.js.addPopupRule')));
+  }
+
+  if (kind === 'layout') {
+    const at = cfg.rules.findIndex((r) => r.id && r.id === p.showWhen);
+    parts.push(
+      h('div', { class: 'row', style: { marginTop: '14px' } },
+        h('label', { class: 'hint' }, t('s.js.layoutOf') + ' ',
+          h('select', { id: 'pageReplaces', onchange: (e) => { p.replaces = e.target.value; redraw(); } },
+            ...(bases.some((x) => x.id === p.replaces) ? [] : [h('option', { value: p.replaces, selected: true }, p.replaces)]),
+            ...bases.map((x) => h('option', { value: x.id, selected: x.id === p.replaces }, name(x))))),
+        h('label', { class: 'hint' }, t('s.js.layoutRule') + ' ',
+          h('select', { id: 'pageShowWhen', onchange: (e) => { p.showWhen = e.target.value || null; redraw(); } },
+            h('option', { value: '', selected: !p.showWhen }, t('s.js.layoutPickRule')),
+            ...rules.map((r) => h('option', { value: r.id, selected: r.id === p.showWhen }, r.name || r.id)))),
+        h('button', { class: 'btn sm', id: 'pageNewRule', type: 'button', onclick: () => { p.showWhen = newRule(p.title, { then: 'layout' }); redraw(); } }, t('s.js.newCondition'))),
+      at >= 0 ? h('div', { id: 'pageRule', class: 'pagerule' }, ruleCard(cfg.rules[at], at, redraw, true))
+        : h('p', { class: 'hint warn' }, t('s.js.noCondition')));
+  }
+
+  if (kind === 'normal' && p.id) {
+    parts.push(
+      layouts.length ? h('div', { class: 'opt-section' }, t('s.js.layoutsHere')) : null,
+      layouts.length ? h('div', { class: 'laylist' }, ...layouts.map((x) => {
+        const r = cfg.rules.find((v) => v.id && v.id === x.showWhen);
+        return h('button', { type: 'button', class: 'lay' + (x.enabled === false || r?.enabled === false ? ' off' : ''),
+          onclick: () => { selPage = cfg.pages.indexOf(x); selWidget = -1; renderPages(); } },
+          h('b', {}, name(x)), h('small', { class: r ? '' : 'warn' }, r ? ruleCondText(r) : t('s.js.noCondition')),
+          r && activeRules.includes(r.id) ? h('span', { class: 'live' }, '● ' + t('s.r.activeNow')) : null);
+      })) : null,
+      h('button', { class: 'btn sm', id: 'pageAddLayout', type: 'button', style: { marginTop: '10px' }, onclick: () => {
+        const copy = JSON.parse(JSON.stringify(p));
+        const title = `${p.title} (${layouts.length + 2})`;
+        Object.assign(copy, { id: '', title, replaces: p.id, enabled: true });
+        copy.showWhen = newRule(title, { then: 'layout' });
+        cfg.pages.splice(selPage + 1, 0, copy);
+        selPage++; selWidget = -1;
+        redraw();
+      } }, t('s.js.addLayout')));
+  }
+  return h('div', { class: 'card showcard' }, ...parts);
 }
 
 /** "Tapping this widget opens": any widget can lead to a page, popup or not. */
@@ -3551,9 +3674,19 @@ const TRIGGERS = {
   'ci-failed': { label: 'CI fails on my pull request', match: 'any repo (or: api|web)' },
   'battery-low': { label: 'a device battery is below', value: '%', def: 20, match: 'any device (or: mouse|headset)' },
   'ping-high': { label: 'the network is slow', value: 'ms (or unreachable)', def: 150 },
+  'window-title': { label: 'the front window title contains', match: 'part of the title (or: YouTube|Netflix)' },
+  fullscreen: { label: 'an app is full screen', match: 'any app (or: vlc|brave)' },
+  'audio-output': { label: 'the sound output is', match: 'part of its name (or: Headphones|Speakers)' },
+  'mic-muted': { label: 'my microphone is muted' },
+  'discord-voice': { label: 'I am in a Discord voice channel', match: 'any channel (or: general)' },
+  'media-title': { label: 'the song or video title contains', match: 'part of the title or artist' },
+  'ram-above': { label: 'the memory use is above', value: '%', def: 85 },
+  'gpu-above': { label: 'the graphics card is busy', value: '% (for 15 s)', def: 90 },
+  'gpu-temp-above': { label: 'the graphics card temperature is above', value: '°C (for 15 s)', def: 80 },
+  'phone-battery-below': { label: 'the phone is unplugged and its battery is below', value: '%', def: 20 },
   always: { label: 'always (use the days and hours below)' },
 };
-const ACTIONS = { goto: 'show the page', notify: 'show a notification', push: 'push a value', shortcut: 'run a shortcut', night: 'show the night screen', layout: 'change page layouts', rest: 'rest the phone' };
+const ACTIONS = { goto: 'show the page', notify: 'show a notification', push: 'push a value', shortcut: 'run a shortcut', night: 'show the night screen', layout: 'change page layouts', rest: 'rest the phone', 'open-app': 'open an app' };
 const DAYS = [['mon', 'Mo'], ['tue', 'Tu'], ['wed', 'We'], ['thu', 'Th'], ['fri', 'Fr'], ['sat', 'Sa'], ['sun', 'Su']];
 const PRIORITIES = { 2: 'low', 5: 'normal', 8: 'high' };
 const pageId = (...ids) => ids.find((id) => cfg.pages.some((p) => p.id === id)) || cfg.pages[0]?.id || '';
@@ -3573,6 +3706,8 @@ const RULE_PRESETS = [
   ['🌅 Workday mornings → daily page', () => ({ name: 'Morning', when: 'always', during: '08:30-09:30', days: 'mon,tue,wed,thu,fri', then: 'goto', page: pageId('daily', 'home'), whileActive: true, priority: 2 })],
   ['🔋 Mouse battery low', () => ({ name: 'Battery low', when: 'battery-low', value: 15, then: 'notify', text: '{detail} — time to charge', level: 'warn', whileActive: false, cooldownMin: 240 })],
   ['🌡️ Too warm (webhook value)', () => ({ name: 'Too warm', when: 'push', match: 'temperature', op: '>', arg: '28', then: 'notify', text: 'It is {detail} °C', level: 'warn', whileActive: false, cooldownMin: 60 })],
+  ['🎮 Full screen → games page', () => ({ name: 'Full screen', when: 'fullscreen', then: 'goto', page: pageId('juegos', 'games', 'system'), whileActive: true, forSec: 3 })],
+  ['🎧 Headphones → music page', () => ({ name: 'Headphones', when: 'audio-output', match: 'Headphones', then: 'goto', page: pageId('music', 'home'), whileActive: false })],
   ['➕ Empty rule', () => ({ name: '', when: 'session-waiting', then: 'goto', page: pageId('home'), whileActive: true })],
 ];
 let activeRules = [];
@@ -3588,46 +3723,86 @@ function renderRules() {
   list.replaceChildren(...cfg.rules.map((r, i) => ruleCard(r, i)));
 }
 
-// per rule being edited: the comparison value and the stale seconds that are not shown right now (see the operator select)
+// per condition being edited: the comparison value and the stale seconds that are not shown right now (see the operator select)
 const RULE_ARGS = new WeakMap();
+const PUSH_OPS = { on: 'is on', '>': 'is above', '>=': 'is at least', '<': 'is below', '<=': 'is at most', '=': 'equals', '!=': 'is not', stale: 'has no update for' };
+// the computer's apps and screens for the "open an app" action, read once
+let ruleApps = null;
+function loadRuleApps(redraw) {
+  if (ruleApps) return;
+  ruleApps = { apps: [], screens: [] };
+  fetch('/api/apps').then((x) => x.json()).then((j) => { ruleApps = { apps: j.apps || [], screens: j.screens || [] }; redraw(); }).catch(() => { ruleApps = null; });
+}
 
-function ruleCard(r, i) {
-  const set = (k, v, rerender = false) => { r[k] = v; changed(); if (rerender) renderRules(); };
-  const trig = TRIGGERS[r.when] || TRIGGERS['session-waiting'];
+/** `embedded`: the card sits under a page layout, which deletes nothing and keeps the action it was given. */
+function ruleCard(r, i, redraw = renderRules, embedded = false) {
+  const set = (k, v, rerender = false) => { r[k] = v; changed(); if (rerender) redraw(); };
   const sel = (value, options, onchange) => h('select', { onchange: (e) => onchange(e.target.value) },
     ...Object.entries(options).map(([k, v]) => h('option', { value: k, selected: k === value }, tl(typeof v === 'string' ? v : v.label))));
-  const text = (key, placeholder, cls = '') => h('input', { type: 'text', class: ['match', 'key', 'during'].includes(key) ? cls + ' technical-input' : cls, value: r[key] ?? '', placeholder, oninput: (e) => set(key, e.target.value || null) });
+  const textFor = (o) => (key, placeholder, cls = '') => h('input', { type: 'text', class: ['match', 'key', 'during'].includes(key) ? cls + ' technical-input' : cls, value: o[key] ?? '', placeholder, oninput: (e) => { o[key] = e.target.value || null; changed(); } });
+  const text = textFor(r);
 
-  const cond = [];
-  // the trigger table keeps English as its key, so the example value inside the box is translated too
-  if (trig.match) cond.push(text('match', tl(trig.match), 'grow'));
-  if (r.when === 'push') cond.push(sel(r.op || 'on', { on: 'is on', '>': 'is above', '>=': 'is at least', '<': 'is below', '<=': 'is at most', '=': 'equals', '!=': 'is not', stale: 'has no update for' },
-    (v) => {
-      // the seconds of "has no update for" and the value of a comparison are kept apart, so trying one operator and
-      // going back does not overwrite the other (only the selected operator's value is saved)
-      if ((r.op === 'stale') !== (v === 'stale')) {
-        const kept = RULE_ARGS.get(r) || {};
-        if (r.op === 'stale') kept.stale = r.arg; else kept.compare = r.arg;
-        r.arg = v === 'stale' ? (+kept.stale > 0 ? kept.stale : '60') : (kept.compare ?? null);
-        RULE_ARGS.set(r, kept);
-      }
-      set('op', v === 'on' ? null : v, true);
-    }),
-    r.op === 'stale' ? h('input', { type: 'number', min: 1, max: 86400, style: 'width:90px', value: r.arg ?? '60', oninput: (e) => set('arg', e.target.value || null) }) : r.op ? text('arg', tl('value'), '') : null,
-    r.op === 'stale' ? h('span', { class: 'hint' }, tl('seconds')) : null);
-  if (trig.value) cond.push(h('input', { type: 'number', min: 0, style: 'width:90px', value: r.value ?? trig.def, oninput: (e) => set('value', e.target.value === '' ? null : +e.target.value) }), h('span', { class: 'hint' }, tl(trig.value)));
+  // one condition: the rule's own, or one of the further ones
+  const condition = (c) => {
+    const put = (k, v, rerender = false) => { c[k] = v; changed(); if (rerender) redraw(); };
+    const field = textFor(c);
+    const trig = TRIGGERS[c.when] || TRIGGERS['session-waiting'];
+    const out = [h('button', { class: 'btn sm rnot' + (c.not === true ? ' primary' : ''), type: 'button', title: t('s.r.notHint'), 'aria-pressed': String(c.not === true), onclick: () => put('not', c.not === true ? null : true, true) }, t('s.r.not')),
+      sel(c.when, TRIGGERS, (v) => { c.match = null; c.value = null; c.op = null; c.arg = null; put('when', v, true); })];
+    // the trigger table keeps English as its key, so the example value inside the box is translated too
+    if (trig.match) out.push(field('match', tl(trig.match), 'grow'));
+    if (c.when === 'push') out.push(sel(c.op || 'on', PUSH_OPS,
+      (v) => {
+        // the seconds of "has no update for" and the value of a comparison are kept apart, so trying one operator and
+        // going back does not overwrite the other (only the selected operator's value is saved)
+        if ((c.op === 'stale') !== (v === 'stale')) {
+          const kept = RULE_ARGS.get(c) || {};
+          if (c.op === 'stale') kept.stale = c.arg; else kept.compare = c.arg;
+          c.arg = v === 'stale' ? (+kept.stale > 0 ? kept.stale : '60') : (kept.compare ?? null);
+          RULE_ARGS.set(c, kept);
+        }
+        put('op', v === 'on' ? null : v, true);
+      }),
+      c.op === 'stale' ? h('input', { type: 'number', min: 1, max: 86400, style: 'width:90px', value: c.arg ?? '60', oninput: (e) => put('arg', e.target.value || null) }) : c.op ? field('arg', tl('value'), '') : null,
+      c.op === 'stale' ? h('span', { class: 'hint' }, tl('seconds')) : null);
+    if (trig.value) out.push(h('input', { type: 'number', min: 0, style: 'width:90px', value: c.value ?? trig.def, oninput: (e) => put('value', e.target.value === '' ? null : +e.target.value) }), h('span', { class: 'hint' }, tl(trig.value)));
+    return out;
+  };
+  const also = r.also || [];
+  const more = also.map((c, k) => h('div', { class: 'line cond rcond' }, h('b', {}, t(r.combine === 'any' ? 's.r.or' : 's.r.and')), ...condition(c),
+    h('button', { class: 'btn sm danger', type: 'button', title: t('s.r.delCond'), 'aria-label': t('s.r.delCond'), onclick: () => {
+      r.also.splice(k, 1);
+      if (!r.also.length) { r.also = null; r.combine = null; }
+      changed(); redraw();
+    } }, '×')));
+  const addMore = h('div', { class: 'line' },
+    also.length < 4 ? h('button', { class: 'btn sm raddcond', type: 'button', onclick: () => { (r.also ??= []).push({ when: 'process-running' }); changed(); redraw(); } }, t('s.r.addCond')) : null,
+    also.length ? h('select', { class: 'rcombine', onchange: (e) => set('combine', e.target.value || null, true) },
+      h('option', { value: '', selected: r.combine !== 'any' }, t('s.r.all')), h('option', { value: 'any', selected: r.combine === 'any' }, t('s.r.any'))) : null);
 
   const act = [];
+  const pageName = (p) => plain(`${p.icon || ''} ${p.title}`) + (p.popup === true ? ` (${t('s.js.popup')})` : '');
   if (r.then === 'goto') act.push(h('select', { onchange: (e) => set('page', e.target.value) },
     ...(cfg.pages.some((p) => p.id === r.page) ? [] : [h('option', { value: r.page || '', selected: true }, t('s.r.pickPage'))]),
-    ...cfg.pages.map((p) => h('option', { value: p.id, selected: p.id === r.page }, plain(`${p.icon || ''} ${p.title}`)))));
+    ...cfg.pages.filter((p) => !p.replaces).map((p) => h('option', { value: p.id, selected: p.id === r.page }, pageName(p)))));
   if (r.then === 'notify') act.push(text('text', t('s.r.textPlaceholder'), 'grow'),
     sel(r.level || 'info', { info: 'info', ok: 'ok', warn: 'warning', error: 'error' }, (v) => set('level', v)));
   if (r.then === 'push') act.push(text('key', t('s.r.keyPlaceholder')), text('pushValue', t('s.r.valuePlaceholder'), 'grow'));
   if (r.then === 'shortcut') act.push(h('select', { onchange: (e) => set('shortcut', e.target.value || null) }, h('option', { value: '' }, t('s.r.pickShortcut')),
     ...(cfg.shortcuts || []).map((s) => h('option', { value: s.id, selected: s.id === r.shortcut }, plain(`${s.icon || ''} ${s.label}`) || s.id))));
+  if (r.then === 'open-app') {
+    loadRuleApps(redraw);
+    const screens = ruleApps?.screens || [];
+    act.push(h('select', { class: 'rapp', onchange: (e) => set('app', e.target.value || null) }, h('option', { value: '', selected: !r.app }, t('s.r.pickApp')),
+      // an app that is gone (or a list not read yet) keeps its id rather than losing the choice
+      ...(r.app && !(ruleApps?.apps || []).some((a) => a.id === r.app) ? [h('option', { value: r.app, selected: true }, r.app)] : []),
+      ...(ruleApps?.apps || []).map((a) => h('option', { value: a.id, selected: a.id === r.app }, a.name))),
+      screens.length > 1 || r.screen ? h('select', { class: 'rscreen', onchange: (e) => set('screen', e.target.value ? +e.target.value : null) },
+        h('option', { value: '', selected: !r.screen }, t('s.r.screenAny')),
+        ...screens.map((x) => h('option', { value: x.n, selected: x.n === r.screen }, t('s.r.screenN', { n: x.n }) + (x.primary ? ' ★' : '')))) : null);
+  }
 
-  const num = (key, min, max, width = 64) => h('input', { type: 'number', min, max, style: `width:${width}px`, value: r[key] ?? '', placeholder: '0',
+  const num = (key, min, max, width = 64) => h('input', { type: 'number', min, max, style: `width:${width}px`, value: r[key] || (key === 'countdownSec' ? r[key] ?? '' : ''), placeholder: '0',
     oninput: (e) => set(key, e.target.value === '' ? (key === 'countdownSec' ? null : 0) : +e.target.value) });
   const days = (r.days || '').split(',').filter(Boolean);
   const dayBtns = h('span', { class: 'days' }, ...DAYS.map(([d, l]) => h('button', { class: 'day' + (!days.length || days.includes(d) ? ' on' : ''), title: t('s.r.onlyTheseDays'),
@@ -3636,17 +3811,19 @@ function ruleCard(r, i) {
       const next = cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d];
       set('days', next.length === 7 || !next.length ? null : DAYS.map(([x]) => x).filter((x) => next.includes(x)).join(','), true);
     } }, tl(l))));
-  const opts = h('details', { class: 'ropts', open: !!(r.days || r.during || r.forSec || r.cooldownMin || (r.priority ?? 5) !== 5 || r.countdownSec != null) },
+  const opts = h('details', { class: 'ropts', open: !!(r.days || r.during || r.forSec || r.cooldownMin || r.keepSec || (r.priority ?? 5) !== 5 || r.countdownSec != null) },
     h('summary', {}, t('s.r.options'), h('span', { class: 'hint' }, ' ' + ruleSummary(r))),
     h('div', { class: 'line' }, h('b', {}, t('s.r.only')), dayBtns, h('span', { class: 'hint' }, t('s.r.between')), text('during', t('s.r.allDay'))),
     h('div', { class: 'line' }, h('b', {}, t('s.r.wait')), h('span', { class: 'hint' }, t('s.r.actWhenLasts')), num('forSec', 0, 3600), h('span', { class: 'hint' }, t('s.r.thenRest')), num('cooldownMin', 0, 1440),
       h('span', { class: 'hint' }, t('s.r.minBeforeAgain'))),
-    r.then === 'goto' ? h('div', { class: 'line' }, h('b', {}, t('s.r.page')), h('span', { class: 'hint' }, t('s.r.priority')),
+    h('div', { class: 'line' }, h('b', {}, t('s.r.keep')), num('keepSec', 0, 3600), h('span', { class: 'hint' }, t('s.r.keepAfter'))),
+    r.then === 'goto' || r.then === 'layout' ? h('div', { class: 'line' }, h('b', {}, t('s.r.page')), h('span', { class: 'hint' }, t('s.r.priority')),
       sel(String(r.priority ?? 5), PRIORITIES[r.priority ?? 5] ? PRIORITIES : { ...PRIORITIES, [r.priority]: String(r.priority) }, (v) => set('priority', +v)),
-      h('span', { class: 'hint' }, '· ' + t('s.r.countdown')), num('countdownSec', 0, 30, 56), h('span', { class: 'hint' }, t('s.r.countdownEmpty', { n: cfg.display.switchCountdownSec ?? 3 }))) : null);
+      ...(r.then === 'goto' ? [h('span', { class: 'hint' }, '· ' + t('s.r.countdown')), num('countdownSec', 0, 30, 56), h('span', { class: 'hint' }, t('s.r.countdownEmpty', { n: cfg.display.switchCountdownSec ?? 3 }))] : [])) : null);
 
   const live = activeRules.includes(r.id);
-  return h('div', { class: 'card rule' + (r.enabled === false ? ' off' : '') },
+  const sentence = h('p', { class: 'rsentence' }, ruleSentence(r));
+  const card = h('div', { class: 'card rule' + (r.enabled === false ? ' off' : '') + (live ? ' on' : '') },
     h('div', { class: 'line' },
       h('label', { class: 'switch', title: t('s.r.enabled') }, h('input', { type: 'checkbox', checked: r.enabled !== false, onchange: (e) => set('enabled', e.target.checked, true) }), h('span')),
       h('input', { type: 'text', class: 'grow', value: r.name || '', placeholder: t('s.r.namePlaceholder'), oninput: (e) => set('name', e.target.value) }),
@@ -3655,15 +3832,49 @@ function ruleCard(r, i) {
         const res = await fetch('/api/rules/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r) });
         toast(res.ok ? t('s.r.done') : t('s.js.couldNotRun'), !res.ok);
       } }, t('s.r.test')) : null,
-      h('button', { class: 'btn sm danger', onclick: () => { cfg.rules.splice(i, 1); renderRules(); changed(); } }, t('s.r.del'))),
-    h('div', { class: 'line' }, h('b', {}, t('s.r.when')), sel(r.when, TRIGGERS, (v) => { r.match = null; r.value = null; set('when', v, true); }), ...cond),
-    h('div', { class: 'line' }, h('b', {}, t('s.r.then')), sel(r.then, ACTIONS, (v) => { if (v === 'goto' && !cfg.pages.some((p) => p.id === r.page)) r.page = cfg.pages[0]?.id || null; set('then', v, true); }), ...act),
+      embedded ? null : h('button', { class: 'btn sm danger', onclick: () => { cfg.rules.splice(i, 1); redraw(); changed(); } }, t('s.r.del'))),
+    sentence,
+    h('div', { class: 'line cond' }, h('b', {}, t('s.r.when')), ...condition(r)),
+    ...more,
+    addMore,
+    embedded && r.then === 'layout' ? null :
+      h('div', { class: 'line act' }, h('b', {}, t('s.r.then')), sel(r.then, ACTIONS, (v) => { if (v === 'goto' && !cfg.pages.some((p) => p.id === r.page)) r.page = cfg.pages[0]?.id || null; set('then', v, true); }), ...act),
     r.then === 'night' ? h('span', { class: 'hint' }, t('s.r.onlyWhileNight')) :
     r.then === 'layout' ? h('span', { class: 'hint' }, t('s.r.onlyWhileLayout')) :
     r.then === 'rest' ? h('span', { class: 'hint' }, t('s.r.onlyWhileRest')) :
-      r.then !== 'notify' ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: r.whileActive !== false, onchange: (e) => set('whileActive', e.target.checked) }),
+      r.then !== 'notify' && r.then !== 'open-app' ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: r.whileActive !== false, onchange: (e) => set('whileActive', e.target.checked) }),
         r.then === 'goto' ? t('s.r.onlyWhileGoto') : r.then === 'shortcut' ? t('s.r.onlyWhileShortcut') : t('s.r.onlyWhileValue')) : null,
     opts);
+  // typing does not redraw the card, so the sentence follows what is typed
+  for (const type of ['input', 'change']) card.addEventListener(type, () => { sentence.textContent = ruleSentence(r); });
+  return card;
+}
+
+/** One condition in words. */
+function condText(c) {
+  const trig = TRIGGERS[c.when] || TRIGGERS['session-waiting'];
+  let out = tl(trig.label);
+  if (trig.match && c.match) out += ` «${c.match}»`;
+  if (c.when === 'push') out += ` ${tl(PUSH_OPS[c.op || 'on'] || c.op)}${c.op && c.arg != null ? ` ${c.arg}${c.op === 'stale' ? ' ' + tl('seconds') : ''}` : ''}`;
+  if (trig.value) out += ` ${c.value ?? trig.def} ${tl(trig.value)}`;
+  return c.not === true ? `${t('s.r.not')} (${out})` : out;
+}
+const ruleCondText = (r) => [r, ...(r.also || [])].map(condText).join(` ${t(r.combine === 'any' ? 's.r.or' : 's.r.and').toLocaleLowerCase()} `);
+
+/** The whole rule in one line: when this → that. */
+function ruleSentence(r) {
+  const page = (id) => { const p = cfg.pages.find((x) => x.id === id); return p ? plain(`${p.icon || ''} ${p.title}`) : id || '?'; };
+  let what = tl(ACTIONS[r.then] || r.then);
+  if (r.then === 'goto') what += ` «${page(r.page)}»`;
+  if (r.then === 'layout') {
+    const used = cfg.pages.filter((p) => p.replaces && p.showWhen === r.id);
+    if (used.length) what += ': ' + used.map((p) => `«${plain(p.title || '')}» → «${page(p.replaces)}»`).join(', ');
+  }
+  if (r.then === 'notify' && r.text) what += ` «${r.text}»`;
+  if (r.then === 'push' && r.key) what += ` «${r.key}»`;
+  if (r.then === 'shortcut' && r.shortcut) what += ` «${plain((cfg.shortcuts || []).find((x) => x.id === r.shortcut)?.label || r.shortcut)}»`;
+  if (r.then === 'open-app' && r.app) what += ` «${ruleApps?.apps.find((a) => a.id === r.app)?.name || r.app}»`;
+  return `${t('s.r.when')}: ${ruleCondText(r)} → ${what}`;
 }
 
 function ruleSummary(r) {
@@ -3672,7 +3883,8 @@ function ruleSummary(r) {
   if (r.during) parts.push(r.during);
   if (r.forSec) parts.push(t('s.r.afterSec', { n: r.forSec }));
   if (r.cooldownMin) parts.push(t('s.r.restMin', { n: r.cooldownMin }));
-  if (r.then === 'goto' && (r.priority ?? 5) !== 5) parts.push(t('s.r.priorityPart', { level: tl(PRIORITIES[r.priority] || r.priority) }));
+  if (r.keepSec) parts.push(t('s.r.keptSec', { n: r.keepSec }));
+  if ((r.then === 'goto' || r.then === 'layout') && (r.priority ?? 5) !== 5) parts.push(t('s.r.priorityPart', { level: tl(PRIORITIES[r.priority] || r.priority) }));
   if (r.then === 'goto' && r.countdownSec != null) parts.push(r.countdownSec ? t('s.r.countdownSec', { n: r.countdownSec }) : t('s.r.noCountdown'));
   return parts.length ? '· ' + parts.join(' · ') : '· ' + t('s.r.everyDayAtOnce');
 }

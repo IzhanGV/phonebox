@@ -163,6 +163,8 @@
         photoBg: p.photoBg && p.photoBg.enabled ? { enabled: true, dim: p.photoBg.dim ?? 45 } : null,
         // like AgentConfig.ToPublic: a page's own upright layout, and each widget's place on it
         upright: p.upright === true ? true : undefined,
+        // like AgentConfig.ToPublic: popup pages and page layouts
+        popup: p.popup === true, popupSize: p.popupSize ?? null, popupCloseSec: p.popupCloseSec ?? null, replaces: p.replaces ?? null, showWhen: p.showWhen ?? null,
         widgets: (p.widgets || []).map((w) => ({ id: w.id, type: w.type, x: w.x, y: w.y, w: w.w, h: w.h, appearance: w.appearance ?? null,
           upright: p.upright === true && w.upright ? { ...w.upright } : undefined, options: options(w) })) })),
       // iconRev / iconUpload: the agent sets them when a shortcut has a picture (and when the user uploaded it). The demo

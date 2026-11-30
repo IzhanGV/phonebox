@@ -1354,6 +1354,7 @@ armButton($('psAll'), t('panel.tapToConfirm'), async () => {
 });
 $('psClose').addEventListener('click', () => { haptic(); closeSheet(); });
 $('popupClose').addEventListener('click', () => { haptic(); closePopup(); });
+$('popup').addEventListener('click', (e) => { if (e.target === $('popup')) { haptic(); closePopup(); } });
 
 // ---------------------------------------------------------------- pushed data (webhook API)
 export function applyPushChange(d) {
@@ -1831,6 +1832,9 @@ export let curPage = 0;
 // like any other, under negative page numbers, so they receive data only while their popup is open.
 export let popups = [];      // { page, pi, sec }
 let openPop = null;          // the popup shown now, or null
+let popOpenedAt = 0;
+let rulePopup = null;        // { rule, hold, priority } while the open popup is a rule's
+let pendingPopup = null;     // a rule's popup waiting until you are done
 const shownPage = () => (openPop ? openPop.pi : curPage);
 let lastHour12 = null;
 
@@ -1846,8 +1850,11 @@ export function buildLayout() {
   // A page with "replaces" is another layout of that page: while its rule is active it takes that page's place in the
   // swipe order, so the other pages stay where they are. It keeps its own id, which the agent uses to find its widgets.
   const isLayout = (p) => !PREVIEW && !!p.replaces && enabled.some((b) => b !== p && b.id === p.replaces && !b.replaces);
+  // with several layouts of one page active at once, the one whose rule has the higher priority shows
+  const rank = (v) => (cfg.rules || []).find((r) => r.id === v.showWhen)?.priority ?? 5;
   const swiped = enabled.filter((p) => !isPopup(p) && !isLayout(p))
-    .map((p) => enabled.find((v) => isLayout(v) && v.replaces === p.id && activeRules.has(v.showWhen)) || p);
+    .map((p) => enabled.filter((v) => isLayout(v) && v.replaces === p.id && activeRules.has(v.showWhen))
+      .sort((a, b) => rank(b) - rank(a))[0] || p);
   const next = swiped.length ? swiped : FALLBACK_PAGES;
   const nextPopups = swiped.length ? enabled.filter(isPopup) : [];
   const viewport = gridForViewport(window.innerWidth, window.innerHeight, gridOptions());
@@ -1868,6 +1875,7 @@ export function buildLayout() {
   mounted = [];
   closeSheet();
   const reopen = openPop?.page.id;
+  const reopenRule = rulePopup;
   closePopup();
   pager.replaceChildren();
   $('popupPages').replaceChildren();
@@ -1947,7 +1955,7 @@ export function buildLayout() {
   buildDots();
   curPage = -1;
   goPage(idx, true);
-  if (reopen) openPopup(reopen);
+  if (reopen && openPopup(reopen)) rulePopup = reopenRule;
   requestAnimationFrame(() => setActive(true));
 }
 
@@ -1973,6 +1981,10 @@ export function openPopup(ref) {
   if (!pop) return false;
   closeSheet();
   openPop = pop;
+  rulePopup = null;
+  popOpenedAt = Date.now();
+  const size = pop.page.popupSize;
+  $('popup').className = size === 'large' || size === 'medium' ? `popup sized size-${size}` : 'popup';
   for (const p of popups) p.sec.hidden = p !== pop;
   $('popupTitle').textContent = pop.page.title || pop.page.id;
   $('popup').hidden = false;
@@ -1985,9 +1997,30 @@ export function closePopup() {
   if (!openPop) return false;
   closeSheet(); // a process list opened from the popup belongs to it
   openPop = null;
+  rulePopup = null;
   $('popup').hidden = true;
   setActive();
   return true;
+}
+
+/** A rule (or a webhook) that shows a popup page: it waits while you are using the panel, like a page switch. */
+function showRulePopup(d) {
+  pendingPopup = null;
+  const busy = Date.now() - lastUserTouch < (cfg.display?.touchGraceSec ?? 20) * 1000;
+  if (busy || pagePaused || !$('approval').hidden) { pendingPopup = d; return; }
+  if (rulePopup?.hold && openPop && (d.priority ?? 5) < rulePopup.priority) return;
+  undim();
+  closeOverview();
+  if (!openPopup(d.page)) return;
+  rulePopup = d.rule ? { rule: d.rule, hold: !!d.hold, priority: d.priority ?? 5 } : null;
+  buzz('0,40');
+}
+
+/** Once a second: the waiting popup gets its turn, and a popup with a closing time closes when left alone. */
+function tickPopups() {
+  if (pendingPopup) showRulePopup(pendingPopup);
+  const sec = openPop?.page.popupCloseSec;
+  if (sec > 0 && !rulePopup?.hold && !sheet && Date.now() - Math.max(lastTouch, popOpenedAt) >= sec * 1000) closePopup();
 }
 
 /** Makes a widget open a page when tapped anywhere that is not a control of its own. */
@@ -2344,6 +2377,7 @@ const pageLabel = (i) => { const p = pages[i]; return p ? `${p.icon || ''} ${p.t
 
 export function requestPage(d) {
   if (PREVIEW) return;
+  if (findPopup(d.page)) return showRulePopup(d);
   const page = resolvePage(d.page);
   if (page < 0) return;
   const rule = d.rule || null;
@@ -2363,6 +2397,8 @@ function soon() { if (!navTimer) navTimer = setInterval(pump, 250); }
 
 export function requestBack(rule) {
   if (PREVIEW || !rule) return;
+  if (pendingPopup?.rule === rule) { pendingPopup = null; return; }
+  if (rulePopup?.rule === rule) { if (rulePopup.hold) closePopup(); return; }
   // the rule ended before its turn: nothing to undo
   const queued = navQueue.findIndex((r) => r.kind === 'goto' && r.rule === rule);
   if (queued >= 0) { navQueue.splice(queued, 1); return pump(); }
@@ -2379,7 +2415,7 @@ function idleDue() {
   if (!(idle > 0)) return false;
   const maxHold = (dsp().holdMaxMin ?? 30) * 60_000;
   const held = ruleHold && curPage === ruleHold.page && (!maxHold || Date.now() - ruleHold.at < maxHold);
-  return !held && Date.now() - Math.max(lastTouch, lastNav) > idle * 1000
+  return !held && !(openPop && rulePopup?.hold) && Date.now() - Math.max(lastTouch, lastNav) > idle * 1000
     && (curPage !== homeIndex() || !!sheet || !!openPop || !$('overview').hidden);
 }
 
@@ -3239,6 +3275,7 @@ export function tick() {
   if (touching) { lastTouch = lastUserTouch = nowMs; extendWake(nowMs); }
   if (darkSince && !touching && nowMs - Math.max(darkSince, lastUserTouch) > 30_000) darkRoom = true;
   reconcileUnreachableNight(now);
+  tickPopups();
   if (!PREVIEW && idleDue() && !navQueue.some((r) => r.kind === 'home')) {
     if (curPage === homeIndex()) { closeSheet(); closePopup(); closeOverview(); lastNav = Date.now(); } // only a sheet or popup to close
     else { navQueue.push({ kind: 'home', at: Date.now(), priority: -1 }); pump(); }
@@ -3485,6 +3522,11 @@ export function applyState(s, replayGen = null) {
   if (ruleHold && Array.isArray(s.rules) && !s.rules.includes(ruleHold.rule) && Date.now() - ruleHold.at > 8000) requestBack(ruleHold.rule);
   rulesPaused = s.rulesPaused || null;
   applyActiveRules(s.rules);
+  // a missed "back" event closes a rule's popup too
+  if (Array.isArray(s.rules)) {
+    if (pendingPopup?.rule && !s.rules.includes(pendingPopup.rule) && pendingPopup.hold) pendingPopup = null;
+    if (rulePopup?.hold && !s.rules.includes(rulePopup.rule) && Date.now() - popOpenedAt > 8000) closePopup();
+  }
   if (!$('overview').hidden) renderRulesBtn();
   {
     const pc = s.pc;

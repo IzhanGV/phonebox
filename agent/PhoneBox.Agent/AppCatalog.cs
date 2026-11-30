@@ -5,18 +5,21 @@ using System.Text;
 
 namespace PhoneBox.Agent;
 
-public sealed record AppEntry(string Id, string Name, string Path);
+/// <summary><paramref name="Target"/> is, on Windows, the program a Start menu entry starts (none for a Store app).</summary>
+public sealed record AppEntry(string Id, string Name, string Path, string? Target = null);
 
 /// <summary>
 /// The applications installed on the computer, for the All apps widget: the list, their icons and opening one.
 /// The phone only ever sends an app's id; the agent looks it up in its own scan, so a request cannot name a path or a
-/// command. Opening apps is allowed only while an All apps widget is on one of the pages. macOS (app bundles) and Linux
-/// (the menu's launchers, see AppCatalog.Linux.cs).
+/// command. Opening apps is allowed only while an All apps widget is on one of the pages. macOS (app bundles), Linux
+/// (the menu's launchers, see AppCatalog.Linux.cs) and Windows (the Start menu, see AppCatalog.Windows.cs).
 /// </summary>
 public sealed partial class AppCatalog(ConfigStore config, ILogger<AppCatalog> log)
 {
     public const string WidgetType = "apps";
     private const long RescanMs = 5 * 60_000;
+    private const long EmptyRescanMs = 3_000;
+    private readonly Lock _firstScan = new();
 
     private readonly Lock _lock = new();
     private IReadOnlyList<AppEntry> _apps = [];
@@ -45,7 +48,29 @@ public sealed partial class AppCatalog(ConfigStore config, ILogger<AppCatalog> l
         ? ["/Applications", "/System/Applications", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Applications")]
         : [];
 
+#if WINDOWS
+    public static bool Supported => true;
+#else
     public static bool Supported => OperatingSystem.IsMacOS() || OperatingSystem.IsLinux();
+#endif
+
+    /// <summary>The computer's screens an app can be opened on (Windows only; elsewhere the system decides).</summary>
+    public static IReadOnlyList<ScreenInfo> Screens() =>
+#if WINDOWS
+        AppWindows.Screens();
+#else
+        [];
+#endif
+
+    /// <summary>A file name that looks like an installer's or a document, not an app one would open from the phone.</summary>
+    internal static bool IsWindowsApp(string name, string key, string? target)
+    {
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(key) || key.Contains("://")) return false;
+        if (name.Contains("uninstall", StringComparison.OrdinalIgnoreCase) || name.Contains("desinstalar", StringComparison.OrdinalIgnoreCase)) return false;
+        // a Start menu entry for a help page, a web link or a read-me
+        var file = string.IsNullOrEmpty(target) ? key : target;
+        return !new[] { ".url", ".htm", ".html", ".chm", ".txt", ".pdf", ".rtf", ".md" }.Any(x => file.EndsWith(x, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>Convert all icons in the background after a scan (off in tests, which scan fake bundles).</summary>
     internal bool WarmIcons { get; init; } = true;
@@ -56,10 +81,16 @@ public sealed partial class AppCatalog(ConfigStore config, ILogger<AppCatalog> l
     /// <summary>The installed apps by name. The first call scans; later calls return the last scan and rescan in the background.</summary>
     public IReadOnlyList<AppEntry> List()
     {
-        bool first;
-        lock (_lock) first = _byId.Count == 0 && _scannedAt < 0;
-        if (first) { Rescan(); return _apps; }
-        if (Environment.TickCount64 - Volatile.Read(ref _scannedAt) > RescanMs && Interlocked.CompareExchange(ref _scanning, 1, 0) == 0)
+        // callers that arrive during the first scan wait for it instead of starting their own
+        lock (_firstScan)
+        {
+            bool first;
+            lock (_lock) first = _byId.Count == 0 && _scannedAt < 0;
+            if (first) { Rescan(); return _apps; }
+        }
+        // an empty list is a scan that did not work: it is tried again soon
+        var every = _apps.Count == 0 ? EmptyRescanMs : RescanMs;
+        if (Environment.TickCount64 - Volatile.Read(ref _scannedAt) > every && Interlocked.CompareExchange(ref _scanning, 1, 0) == 0)
             _ = Task.Run(() => { try { Rescan(); } finally { Volatile.Write(ref _scanning, 0); } });
         return _apps;
     }
@@ -90,6 +121,11 @@ public sealed partial class AppCatalog(ConfigStore config, ILogger<AppCatalog> l
                 var entry = new AppEntry(IdOf(app), System.IO.Path.GetFileNameWithoutExtension(app), app);
                 found.TryAdd(entry.Id, entry);
             }
+#if WINDOWS
+        // only the real catalogue: a test names its own folders
+        if (LinuxDirs is null && Roots.Count == 0)
+            foreach (var entry in WindowsApps()) found.TryAdd(entry.Id, entry);
+#endif
         var list = found.Values.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
         lock (_lock)
         {
@@ -137,11 +173,16 @@ public sealed partial class AppCatalog(ConfigStore config, ILogger<AppCatalog> l
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(path)))[..16];
 
     /// <summary>Opens (or brings forward) an app from the last scan; returns an error message, or null when it worked.</summary>
-    public string? Open(string id, CancellationToken ct = default)
+    public string? Open(string id, CancellationToken ct = default, int? screen = null, bool fromRule = false)
     {
-        if (!Supported) return "Opening apps is supported on macOS and Linux only";
-        if (!OpenAllowed()) return "Add an All apps widget to a page to open apps from the phone";
+        if (!Supported) return "Opening apps is not supported on this computer";
+        // a rule is the computer's own setting; the phone may open apps only while the widget is on a page
+        if (!fromRule && !OpenAllowed()) return "Add an All apps widget to a page to open apps from the phone";
         if (Find(id) is not { } app) return "Unknown app";
+        if (screen is { } n && (n < 1 || n > Screens().Count)) return "That screen is not connected";
+#if WINDOWS
+        if (app.Path.StartsWith(AppsFolder, StringComparison.Ordinal)) return OpenOnWindows(app, screen, ct);
+#endif
         if (OperatingSystem.IsLinux())
         {
             if (!File.Exists(app.Path)) return $"{app.Name} is no longer installed";
@@ -202,6 +243,9 @@ public sealed partial class AppCatalog(ConfigStore config, ILogger<AppCatalog> l
 
     private static byte[]? MakeIcon(AppEntry app)
     {
+#if WINDOWS
+        if (app.Path.StartsWith(AppsFolder, StringComparison.Ordinal)) return WindowsIcon(app);
+#endif
         var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "phonebox-app-icons");
         var id = IdOf(app.Path);
         // converters write to names of their own; only a finished PNG is moved (renamed) to the cached name, so a reader

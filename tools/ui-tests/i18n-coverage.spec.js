@@ -206,6 +206,7 @@ test('settings.html keeps no English literal in a position that reaches the scre
     'a pushed value', 'an AI quota is above', 'a GitHub review is requested', 'CI fails on my pull request',
     'a device battery is below', 'the network is slow', 'always (use the days and hours below)',
     'show the page', 'show a notification', 'push a value', 'run a shortcut',
+    'the front window title contains', 'an app is full screen', 'the sound output is', 'my microphone is muted', 'I am in a Discord voice channel', 'the song or video title contains', 'the memory use is above', 'the graphics card is busy', 'the graphics card temperature is above', 'the phone is unplugged and its battery is below', 'open an app',
     'Control Deck',
   ]);
   const left = [...new Set(hits)].filter((s) => !LOOKED_UP_BY_TEXT.has(s));

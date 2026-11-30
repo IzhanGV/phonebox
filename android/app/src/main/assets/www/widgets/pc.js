@@ -1711,7 +1711,53 @@ W.apps = {
     const confirm = o.confirm !== false; // first tap selects, a second tap within a few seconds opens
     let data = null, q = '', busy = null, armed = null, armTimer = 0, lastKey = '';
     const disarm = () => { clearTimeout(armTimer); if (armed) { armed = null; render(true); } };
-    const head = h('div', 'w-title', o.title || en('Apps'), h('span', 'ap-count'));
+    // the favourites are this phone's own, kept by app id; with none yet the whole list is shown
+    const favs = new Set();
+    try { for (const id of JSON.parse(localStorage.getItem('pb-apps-fav') || '[]')) favs.add(String(id)); } catch (_) {}
+    let view = favs.size ? 'fav' : 'all';
+    const tabs = h('div', 'ap-tabs');
+    const tab = (id, text) => {
+      const b = h('button', 'ap-tab', text);
+      b.type = 'button';
+      b.dataset.view = id;
+      b.addEventListener('click', () => { haptic(); view = id; armTimer && disarm(); render(true); });
+      return b;
+    };
+    tabs.append(tab('fav', tp('Favorites')), tab('all', tp('All')));
+    const star = (a) => {
+      const on = favs.has(a.id);
+      const b = h('button', 'ap-star' + (on ? ' on' : ''), on ? '★' : '☆');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(on));
+      b.setAttribute('aria-label', tpv(on ? 'Remove {name} from favorites' : 'Add {name} to favorites', { name: a.name }));
+      b.addEventListener('click', () => {
+        haptic();
+        if (!favs.delete(a.id)) favs.add(a.id);
+        try { localStorage.setItem('pb-apps-fav', JSON.stringify([...favs])); } catch (_) {}
+        render(true);
+      });
+      return b;
+    };
+    // with more than one screen a tap asks which one; the same step is the confirmation
+    const chooser = h('div', 'ap-choose');
+    let chooseTimer = 0;
+    const closeChooser = () => { clearTimeout(chooseTimer); chooser.classList.remove('on'); chooser.replaceChildren(); };
+    const choose = (a) => {
+      haptic();
+      const key = (text, screen, extra = '') => {
+        const b = h('button', 'ap-screen' + extra, text);
+        b.type = 'button';
+        b.addEventListener('click', () => { closeChooser(); if (screen !== undefined) open(a, screen); });
+        return b;
+      };
+      chooser.replaceChildren(h('div', 'ap-choose-name', a.name),
+        h('div', 'ap-screens', ...data.screens.map((s) => key(tpv('Screen {n}', { n: s.n }) + (s.primary ? ' ★' : ''), s.n))),
+        key(tp('Cancel'), undefined, ' ap-cancel'));
+      chooser.classList.add('on');
+      clearTimeout(chooseTimer);
+      chooseTimer = setTimeout(closeChooser, 10_000);
+    };
+    const head = h('div', 'w-title', o.title || en('Apps'), h('span', 'ap-count'), tabs);
     const search = h('input', 'ap-search');
     search.type = 'search';
     search.placeholder = tp('Search apps');
@@ -1719,15 +1765,16 @@ W.apps = {
     search.spellcheck = false;
     search.addEventListener('input', () => { q = search.value.trim().toLowerCase(); render(true); });
     const grid = h('div', 'ap-grid');
-    box.append(head, ...(o.search === false ? [] : [search]), grid);
+    box.classList.add('ap-box');
+    box.append(head, ...(o.search === false ? [] : [search]), grid, chooser);
 
     const load = async () => { try { data = await api('/apps', 'GET', 10_000); } catch (_) { return false; } };
-    const open = async (a) => {
+    const open = async (a, screen) => {
       if (!data?.canOpen) { toast(tp('Opening apps needs an All apps widget saved on a page')); return; }
       haptic();
       busy = a.id; render(true);
       try {
-        const r = await fetch(`${API}/apps/open?id=${encodeURIComponent(a.id)}`, { method: 'POST', cache: 'no-store', headers: PANEL_HEADERS });
+        const r = await fetch(`${API}/apps/open?id=${encodeURIComponent(a.id)}${screen ? '&screen=' + screen : ''}`, { method: 'POST', cache: 'no-store', headers: PANEL_HEADERS });
         const j = await r.json().catch(() => ({}));
         if (r.ok) toast(tpv('Opening {name}', { name: a.name }), 'ok'); else toast(j.error || tpv('Could not open {name}', { name: a.name }), 'err');
       } catch (_) { toast(tp('The PC did not answer'), 'err'); }
@@ -1758,6 +1805,7 @@ W.apps = {
         h('span', 'ap-name', isArmed ? tp('Tap again to open') : a.name));
       t.title = a.name;
       t.addEventListener('click', () => {
+        if (data?.canOpen && data.screens?.length > 1) { choose(a); return; }
         if (!confirm || armed === a.id) { clearTimeout(armTimer); armed = null; open(a); return; }
         haptic();
         armed = a.id;
@@ -1765,23 +1813,29 @@ W.apps = {
         armTimer = setTimeout(disarm, 4000);
         render(true);
       });
-      return t;
+      return view === 'all' || q ? h('div', 'ap-cell', t, star(a)) : h('div', 'ap-cell', t);
     };
     const render = (force = false) => {
       const all = data?.apps || [];
-      const items = all.filter((a) => !q || a.name.toLowerCase().includes(q))
+      for (const b of tabs.children) { b.classList.toggle('on', b.dataset.view === view); b.setAttribute('aria-pressed', String(b.dataset.view === view)); }
+      // a search looks through every app, whichever list is shown
+      const items = all.filter((a) => (q ? a.name.toLowerCase().includes(q) : view === 'all' || favs.has(a.id)))
         .sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
-      const key = JSON.stringify([items.map((a) => [a.id, a.name]), busy, armed, data?.supported, data?.canOpen]);
+      const key = JSON.stringify([items.map((a) => [a.id, a.name, favs.has(a.id)]), view, q, busy, armed, data?.supported, data?.canOpen]);
       if (!force && key === lastKey) return;
       lastKey = key;
       head.querySelector('.ap-count').textContent = all.length ? ` ${q ? items.length + '/' : ''}${all.length}` : '';
       if (!data) { grid.replaceChildren(h('div', 'empty', tp('Loading…'))); return; }
-      if (!data.supported) { grid.replaceChildren(h('div', 'empty', tp('The apps list is available on macOS and Linux for now'))); return; }
-      if (!items.length) { grid.replaceChildren(h('div', 'empty', q ? tpv('No apps match "{q}"', { q: search.value.trim() }) : tp('No apps found'))); return; }
+      if (!data.supported) { grid.replaceChildren(h('div', 'empty', tp('The apps list is not available on this computer'))); return; }
+      if (!items.length) {
+        grid.replaceChildren(h('div', 'empty', q ? tpv('No apps match "{q}"', { q: search.value.trim() })
+          : view === 'fav' && all.length ? tp('No favorites yet: add them with ☆ under All') : tp('No apps found')));
+        return;
+      }
       grid.replaceChildren(...items.map(tile));
     };
     const tick = every(60_000, async () => { const ok = await load(); render(); return ok; }, 5000);
-    return { update: () => { tick(); render(); } };
+    return { update: () => { tick(); render(); }, destroy: () => { clearTimeout(armTimer); clearTimeout(chooseTimer); } };
   },
 };
 

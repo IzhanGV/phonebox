@@ -1,0 +1,84 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using PhoneBox.Agent;
+using Xunit;
+
+namespace PhoneBox.Agent.Tests;
+
+/// <summary>"not", further conditions (all or any) and the conditions that read the front window and the sound output.</summary>
+public class RuleConditionTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "pb-rulecond-" + Guid.NewGuid().ToString("N"));
+    private readonly PushStore _push;
+    private readonly RuleEngine _engine;
+
+    public RuleConditionTests()
+    {
+        Directory.CreateDirectory(_dir);
+        var path = Path.Combine(_dir, "config.json");
+        File.WriteAllText(path, "{}");
+        var cfg = new ConfigStore(path);
+        _push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
+        _engine = new RuleEngine(cfg, _push,
+            new SessionMonitor(NullLogger<SessionMonitor>.Instance), new MediaMonitor(NullLogger<MediaMonitor>.Instance),
+            new SystemMonitor(NullLogger<SystemMonitor>.Instance), new PrivacyMonitor(NullLogger<PrivacyMonitor>.Instance),
+            new CalendarMonitor(cfg, NullLogger<CalendarMonitor>.Instance), new ObsMonitor(cfg, NullLogger<ObsMonitor>.Instance),
+            new QuotaMonitor(NullLogger<QuotaMonitor>.Instance), new GitHubMonitor(NullLogger<GitHubMonitor>.Instance),
+            new BatteryMonitor(NullLogger<BatteryMonitor>.Instance), new PingMonitor(), new AudioControl(),
+            NullLogger<RuleEngine>.Instance);
+    }
+
+    public void Dispose()
+    {
+        _push.Dispose();
+        Directory.Delete(_dir, true);
+    }
+
+    private static RuleConfig Always(bool? not = null) => new() { Id = "r", When = "always", Not = not };
+    private static RuleCondition Never() => new() { When = "always", Not = true };
+    private static RuleCondition Yes() => new() { When = "always" };
+
+    [Fact]
+    public void NotTurnsTheConditionAround()
+    {
+        Assert.True(_engine.Holds(Always()).Holds);
+        Assert.False(_engine.Holds(Always(not: true)).Holds);
+    }
+
+    [Fact]
+    public void AllConditionsMustHoldUnlessAnyOneIsEnough()
+    {
+        var rule = Always();
+        rule.Also = [Yes(), Never()];
+        Assert.False(_engine.Holds(rule).Holds);
+        rule.Combine = "any";
+        Assert.True(_engine.Holds(rule).Holds);
+
+        var none = Always(not: true);
+        none.Also = [Never()];
+        none.Combine = "any";
+        Assert.False(_engine.Holds(none).Holds);
+        none.Also = [Never(), Yes()];
+        Assert.True(_engine.Holds(none).Holds);
+    }
+
+    [Fact]
+    public void FrontWindowConditionsReadTheTitleAndFullScreen()
+    {
+        _engine.WindowProbe = () => ("Vídeo - YouTube", true);
+        Assert.True(_engine.Holds(new RuleConfig { When = "window-title", Match = "netflix|youtube" }).Holds);
+        Assert.False(_engine.Holds(new RuleConfig { When = "window-title", Match = "netflix" }).Holds);
+        Assert.False(_engine.Holds(new RuleConfig { When = "window-title" }).Holds); // needs a name
+        Assert.True(_engine.Holds(new RuleConfig { When = "fullscreen" }).Holds);
+        _engine.WindowProbe = () => null;
+        Assert.False(_engine.Holds(new RuleConfig { When = "fullscreen" }).Holds);
+    }
+
+    [Fact]
+    public void SoundOutputAndMutedMicrophoneAreNotHeldWithoutADevice()
+    {
+        _engine.AudioProbe = _ => null;
+        Assert.False(_engine.Holds(new RuleConfig { When = "audio-output", Match = "Headphones" }).Holds);
+        Assert.False(_engine.Holds(new RuleConfig { When = "mic-muted" }).Holds);
+        Assert.False(_engine.Holds(new RuleConfig { When = "discord-voice" }).Holds);
+    }
+}

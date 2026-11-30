@@ -15,7 +15,8 @@ namespace PhoneBox.Agent;
 /// </summary>
 public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonitor sessions, MediaMonitor media, SystemMonitor system,
     PrivacyMonitor privacy, CalendarMonitor calendar, ObsMonitor obs, QuotaMonitor quotas, GitHubMonitor github, BatteryMonitor batteries,
-    PingMonitor ping, AudioControl audio, ILogger<RuleEngine> log) : BackgroundService
+    PingMonitor ping, AudioControl audio, ILogger<RuleEngine> log,
+    DiscordMonitor? discord = null, ControlDeck? deck = null, AppCatalog? apps = null) : BackgroundService
 {
     /// <summary>CPU spikes are normal; the CPU rule waits this long unless the rule sets its own "for" time.</summary>
     private const int CpuSustainSec = 15;
@@ -91,7 +92,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         foreach (var (key, rule) in keys)
         {
             if (!_states.TryGetValue(key, out var st)) _states[key] = st = new RuleState(rule);
-            var (holds, detail) = Allowed(rule, clock) ? Check(rule) : (false, "");
+            var (holds, detail) = Allowed(rule, clock) ? Holds(rule) : (false, "");
             if (holds) { st.FalseSince = 0; if (st.TrueSince == 0) st.TrueSince = now; }
             else { st.TrueSince = 0; if (st.FalseSince == 0) st.FalseSince = now; }
 
@@ -106,7 +107,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 log.LogInformation("rule {Id} fired ({Detail})", rule.Id, detail);
                 Do(rule, detail);
             }
-            else if (!holds && st.Active && (now - st.FalseSince >= ReleaseSec * 1000L || rule.When == "time"))
+            else if (!holds && st.Active && (now - st.FalseSince >= Math.Max(ReleaseSec, rule.KeepSec) * 1000L || (rule.When == "time" && rule.KeepSec == 0)))
             {
                 st.Active = false;
                 log.LogInformation("rule {Id} ended", rule.Id);
@@ -174,6 +175,18 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 // it leaves it (the list empties on a pause too, so the screen returns then as well)
                 break;
             // "layout" and "rest" need nothing here either: the panel and PhoneRest follow the active list
+            case "open-app" when !string.IsNullOrWhiteSpace(r.App) && apps is not null:
+                var (id, screen, ruleId) = (r.App, r.Screen, r.Id);
+                // the shell can take a moment: the other rules are not kept waiting
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        if (apps.Open(id, screen: screen, fromRule: true) is { } failed) log.LogWarning("rule {Id}: {Error}", ruleId, failed);
+                    }
+                    catch (Exception e) { log.LogWarning("rule {Id}: {Error}", ruleId, e.Message); }
+                });
+                break;
         }
     }
 
@@ -201,7 +214,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     /// temperature 15 s, so a CPU hovering around the limit or a one-second boost spike does not fire, end and fire again.
     /// </summary>
     internal static int SustainSec(RuleConfig rule) =>
-        rule.ForSec > 0 ? rule.ForSec : rule.When is "cpu-above" or "cpu-temp-above" ? CpuSustainSec : 0;
+        rule.ForSec > 0 ? rule.ForSec : rule.When is "cpu-above" or "cpu-temp-above" or "gpu-above" or "gpu-temp-above" ? CpuSustainSec : 0;
 
     /// <summary>The CPU temperature (from the hardware sensors) at or above the limit, 85 °C by default.</summary>
     internal static (bool Holds, string Detail) CpuTempAbove(double? temp, double? limit) =>
@@ -217,6 +230,32 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     internal static (bool Holds, string Detail) PhoneBatteryTempAbove(PhoneBatteryReport? report, double? limit, long nowMs) =>
         report?.Temp is { } temp && nowMs - report.At < PhoneReportFreshMs && temp >= (limit ?? 40)
             ? (true, $"Phone battery {temp:0} °C") : (false, "");
+
+    /// <summary>The rule's condition with its "not", together with the further ones: all of them, or any one.</summary>
+    internal (bool Holds, string Detail) Holds(RuleConfig r)
+    {
+        var any = r.Combine == "any";
+        var first = Judge(r, r.Not);
+        if (r.Also is not { Count: > 0 }) return first;
+        var detail = first.Detail;
+        var holds = first.Holds;
+        foreach (var c in r.Also)
+        {
+            if (holds == any) break; // decided: one is enough, or one has already failed
+            var next = Judge(new RuleConfig { When = c.When, Match = c.Match, Value = c.Value, Op = c.Op, Arg = c.Arg }, c.Not);
+            holds = next.Holds;
+            if (detail.Length == 0 || (any && next.Holds)) detail = next.Detail;
+        }
+        return holds ? (true, detail) : (false, "");
+    }
+
+    private (bool Holds, string Detail) Judge(RuleConfig condition, bool? not)
+    {
+        var result = Check(condition);
+        return not == true ? (!result.Holds, "") : result;
+    }
+
+    private static double? Highest(IEnumerable<double?> values) => values.Max();
 
     private (bool Holds, string Detail) Check(RuleConfig r)
     {
@@ -326,6 +365,63 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             }
             case "always":
                 return (true, "");
+            case "window-title":
+            {
+                var title = FrontWindow()?.Title;
+                return title is not null && names.Any(n => title.Contains(n, StringComparison.OrdinalIgnoreCase)) ? (true, title) : (false, "");
+            }
+            case "fullscreen":
+            {
+                if (FrontWindow() is not { Fullscreen: true } window) return (false, "");
+                var app = FrontApp() ?? "";
+                var named = names.Length == 0 || names.Any(n => app.Contains(n, StringComparison.OrdinalIgnoreCase) || window.Title.Contains(n, StringComparison.OrdinalIgnoreCase));
+                return named ? (true, app.Length > 0 ? app : window.Title) : (false, "");
+            }
+            case "audio-output":
+            {
+                var output = DefaultAudio("output");
+                return output is not null && names.Any(n => output.Name.Contains(n, StringComparison.OrdinalIgnoreCase)) ? (true, output.Name) : (false, "");
+            }
+            case "mic-muted":
+            {
+                var input = DefaultAudio("input");
+                return input is { Muted: true } ? (true, input.Name) : (false, "");
+            }
+            case "discord-voice":
+            {
+                var d = discord?.Snapshot();
+                if (d is not { Connected: true, ChannelId: not null }) return (false, "");
+                var channel = d.ChannelName ?? "";
+                return names.Length == 0 || names.Any(n => channel.Contains(n, StringComparison.OrdinalIgnoreCase)) ? (true, channel) : (false, "");
+            }
+            case "media-title":
+            {
+                var m = media.Snapshot();
+                var hit = m is { Playing: true } && names.Any(n => m.Title.Contains(n, StringComparison.OrdinalIgnoreCase) || m.Artist.Contains(n, StringComparison.OrdinalIgnoreCase));
+                return hit ? (true, string.IsNullOrEmpty(m!.Artist) ? m.Title : $"{m.Title} · {m.Artist}") : (false, "");
+            }
+            case "ram-above":
+            {
+                var s = system.Snapshot();
+                if (s is not { RamTotalGb: > 0 }) return (false, "");
+                var used = s.RamUsedGb / s.RamTotalGb * 100;
+                return used >= (r.Value ?? 85) ? (true, $"RAM {used:0}%") : (false, "");
+            }
+            case "gpu-above":
+            case "gpu-temp-above":
+            {
+                var s = system.Snapshot();
+                var gpus = s?.Gpus ?? (s?.Gpu is { } one ? [one] : []);
+                var load = r.When == "gpu-above";
+                var worst = Highest(gpus.Select(g => load ? g.Util : g.Temp));
+                return worst >= (r.Value ?? (load ? 90 : 80)) ? (true, load ? $"GPU {worst:0}%" : $"GPU {worst:0} °C") : (false, "");
+            }
+            case "phone-battery-below":
+            {
+                var report = ChargeGuard.LastReport;
+                return report is { Plugged: false } && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - report.At < PhoneReportFreshMs
+                    && report.Level <= (r.Value ?? 20) ? (true, $"Phone battery {report.Level}%") : (false, "");
+            }
             case "push":
             {
                 if (r.Op == "stale")
@@ -454,7 +550,40 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         return _front;
     }
 
+    /// <summary>For tests: a fake reader of the window in front.</summary>
+    internal Func<(string Title, bool Fullscreen)?>? WindowProbe;
+    /// <summary>For tests: a fake default audio device, by direction ("output" or "input").</summary>
+    internal Func<string, DeckDevice?>? AudioProbe;
+
+    private DeckDevice? DefaultAudio(string direction) => AudioProbe is not null ? AudioProbe(direction)
+        : deck?.AudioNow().Devices.FirstOrDefault(d => d.Direction == direction && d.Default);
+
+    /// <summary>The title of the window in front and whether it covers its whole screen (Windows only).</summary>
+    private (string Title, bool Fullscreen)? FrontWindow()
+    {
+        if (WindowProbe is not null) return WindowProbe();
 #if WINDOWS
+        var hwnd = GetForegroundWindow();
+        if (hwnd == 0) return null;
+        var name = new System.Text.StringBuilder(256);
+        GetClassName(hwnd, name, name.Capacity);
+        if (name.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd") return null; // the desktop and the taskbar
+        var title = new System.Text.StringBuilder(512);
+        GetWindowText(hwnd, title, title.Capacity);
+        var bounds = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
+        var full = GetWindowRect(hwnd, out var r) && r.Left <= bounds.Left && r.Top <= bounds.Top && r.Right >= bounds.Right && r.Bottom >= bounds.Bottom;
+        return (title.ToString(), full);
+#else
+        return null;
+#endif
+    }
+
+#if WINDOWS
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint hwnd, System.Text.StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, System.Text.StringBuilder text, int max);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
+
     private static string? FrontAppOs()
     {
         var hwnd = GetForegroundWindow();

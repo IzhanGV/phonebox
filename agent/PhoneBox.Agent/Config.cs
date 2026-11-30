@@ -122,7 +122,7 @@ public sealed class AgentConfig
         wallpaperRev = wallpaperRev?.ToString(System.Globalization.CultureInfo.InvariantCulture),
         pages = PagesFor(deviceId).Select(p => new
         {
-            p.Id, p.Title, p.Icon, p.Enabled, p.IdleSec, p.Appearance, p.PhotoBg, p.Upright, p.Popup, p.Replaces, p.ShowWhen,
+            p.Id, p.Title, p.Icon, p.Enabled, p.IdleSec, p.Appearance, p.PhotoBg, p.Upright, p.Popup, p.PopupSize, p.PopupCloseSec, p.Replaces, p.ShowWhen,
             widgets = (p.Widgets ?? []).Select(w => new
             {
                 w.Id, w.Type, w.X, w.Y, w.W, w.H, w.Appearance, w.Upright,
@@ -576,6 +576,10 @@ public sealed class PageConfig
 
     /// <summary>True: left out of the swipe order and opened over the panel, by a widget's "tapPage" or a page button.</summary>
     public bool? Popup { get; set; }
+    /// <summary>A popup's size: "large" or "medium" leave the panel visible around it; null covers the whole screen.</summary>
+    public string? PopupSize { get; set; }
+    /// <summary>A popup closes after this many seconds without a touch; null = it stays.</summary>
+    public int? PopupCloseSec { get; set; }
     /// <summary>The id of a page this one is another layout of: shown in its place while <see cref="ShowWhen"/> is active.</summary>
     public string? Replaces { get; set; }
     /// <summary>The id of the rule that shows this layout (<see cref="Replaces"/>).</summary>
@@ -678,10 +682,33 @@ public sealed class RuleConfig
     /// </summary>
     public string? Op { get; set; }
     public string? Arg { get; set; }
+    /// <summary>True: the rule's own condition counts when it does NOT hold ("not in a call").</summary>
+    public bool? Not { get; set; }
+    /// <summary>More conditions next to the rule's own; <see cref="Combine"/> says how they count together.</summary>
+    public List<RuleCondition>? Also { get; set; }
+    /// <summary>"any": one condition is enough; null: all of them have to hold.</summary>
+    public string? Combine { get; set; }
+    /// <summary>The rule stays active this many seconds after its condition ends (never less than the engine's own few).</summary>
+    public int KeepSec { get; set; }
+    /// <summary>"open-app" action: the app's id (as the All apps widget lists it) and the screen it goes to (null = as it is).</summary>
+    public string? App { get; set; }
+    public int? Screen { get; set; }
 
     public static readonly string[] Triggers = ["session-waiting", "session-busy", "media-playing", "process-running", "app-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event",
-        "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "idle", "time", "push", "quota-above", "review-requested", "ci-failed", "battery-low", "ping-high", "always"];
-    public static readonly string[] Actions = ["goto", "notify", "push", "shortcut", "night", "layout", "rest"];
+        "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "idle", "time", "push", "quota-above", "review-requested", "ci-failed", "battery-low", "ping-high", "always",
+        "window-title", "fullscreen", "audio-output", "mic-muted", "discord-voice", "media-title", "ram-above", "gpu-above", "gpu-temp-above", "phone-battery-below"];
+    public static readonly string[] Actions = ["goto", "notify", "push", "shortcut", "night", "layout", "rest", "open-app"];
+}
+
+/// <summary>One more condition of a rule: the same fields as the rule's own.</summary>
+public sealed class RuleCondition
+{
+    public string When { get; set; } = "always";
+    public string? Match { get; set; }
+    public double? Value { get; set; }
+    public string? Op { get; set; }
+    public string? Arg { get; set; }
+    public bool? Not { get; set; }
 }
 
 /// <summary>Charge guard: keep the phone's battery between Min and Max by switching its power supply.</summary>
@@ -1257,7 +1284,7 @@ public sealed partial class ConfigStore(string path)
             var unique = id;
             for (var i = 2; !ruleIds.Add(unique); i++) unique = $"{id}-{i}";
             r.Id = unique;
-            if (r.Value is { } v) r.Value = Math.Clamp(v, 0, r.When switch { "idle" => 1440, "ping-high" => 10000, _ => 100 });
+            if (r.Value is { } v) r.Value = ClampRuleValue(r.When, v);
             r.Level = r.Level is "ok" or "warn" or "error" ? r.Level : "info";
             r.Priority = Math.Clamp(r.Priority, 0, 9);
             r.ForSec = Math.Clamp(r.ForSec, 0, 3600);
@@ -1266,15 +1293,33 @@ public sealed partial class ConfigStore(string path)
             r.Days = RuleEngine.NormalizeDays(r.Days);
             r.During = string.IsNullOrWhiteSpace(r.During) ? null : r.During.Trim();
             r.Op = r.Op is ">" or ">=" or "<" or "<=" or "=" or "!=" or "stale" ? r.Op : null;
-            // seconds without an update: 1 s to a day, a minute when the box was left empty or holds text ("Infinity" too)
-            if (r.Op == "stale")
-                r.Arg = (double.TryParse(r.Arg, NumberStyles.Float, CultureInfo.InvariantCulture, out var staleSec) && double.IsFinite(staleSec) && staleSec > 0
-                    ? Math.Clamp(Math.Round(staleSec), 1, 86400) : 60).ToString(CultureInfo.InvariantCulture);
+            if (r.Op == "stale") r.Arg = StaleSeconds(r.Arg);
+            if (r.Not != true) r.Not = null;
+            r.Also = r.Also?.Where(x => x is not null && RuleConfig.Triggers.Contains(x.When)).Take(4).ToList() is { Count: > 0 } also ? also : null;
+            foreach (var x in r.Also ?? [])
+            {
+                if (x.Value is { } xv) x.Value = ClampRuleValue(x.When, xv);
+                x.Op = x.Op is ">" or ">=" or "<" or "<=" or "=" or "!=" or "stale" ? x.Op : null;
+                if (x.Op == "stale") x.Arg = StaleSeconds(x.Arg);
+                if (x.Not != true) x.Not = null;
+            }
+            r.Combine = r.Combine == "any" && r.Also is not null ? "any" : null;
+            r.KeepSec = Math.Clamp(r.KeepSec, 0, 3600);
+            r.App = string.IsNullOrWhiteSpace(r.App) ? null : r.App.Trim();
+            r.Screen = r.Screen is >= 1 and <= 16 ? r.Screen : null;
             r.Shortcut = string.IsNullOrWhiteSpace(r.Shortcut) ? null : r.Shortcut.Trim();
             if (r.Page is { } page) r.Page = PageId(page);
         }
         return c;
     }
+
+    private static double ClampRuleValue(string when, double value) =>
+        Math.Clamp(value, 0, when switch { "idle" => 1440, "ping-high" => 10000, "gpu-temp-above" => 150, _ => 100 });
+
+    // seconds without an update: 1 s to a day, a minute when the box was left empty or holds text ("Infinity" too)
+    private static string StaleSeconds(string? arg) =>
+        (double.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out var sec) && double.IsFinite(sec) && sec > 0
+            ? Math.Clamp(Math.Round(sec), 1, 86400) : 60).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Expands templates, migrates the old fixed pages, keeps widgets on the grid and makes ids unique.</summary>
     private static List<PageConfig> NormalizePages(List<PageConfig>? input, out Dictionary<string, string> originalIds)
@@ -1300,6 +1345,8 @@ public sealed partial class ConfigStore(string path)
             p.Icon = IconText.Repair(p.Icon);
             p.Title = p.Title.Trim();
             if (p.IdleSec is { } idleSec) p.IdleSec = Math.Clamp(idleSec, 0, 86400);
+            if (p.PopupSize is not ("large" or "medium")) p.PopupSize = null;
+            p.PopupCloseSec = p.PopupCloseSec is > 0 and { } closeSec ? Math.Min(closeSec, 3600) : null;
             // a photo background is off unless enabled; its dim is a percentage like the wallpaper's
             if (p.PhotoBg is { } photoBg) { photoBg.Dim = Math.Clamp(photoBg.Dim, 0, 90); if (!photoBg.Enabled) p.PhotoBg = null; }
             var originalId = p.Id;

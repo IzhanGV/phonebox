@@ -1329,6 +1329,7 @@ app.MapGet("/api/apps", (AppCatalog apps) => Results.Json(new
     supported = AppCatalog.Supported,
     canOpen = AppCatalog.Supported && apps.OpenAllowed(),
     apps = apps.List().Select(a => new { id = a.Id, name = a.Name }),
+    screens = AppCatalog.Screens().Select(s => new { n = s.N, primary = s.Primary, width = s.Width, height = s.Height }),
 }));
 app.MapGet("/api/apps/icon", async (string id, AppCatalog apps, HttpResponse res, CancellationToken ct) =>
 {
@@ -1336,8 +1337,8 @@ app.MapGet("/api/apps/icon", async (string id, AppCatalog apps, HttpResponse res
     res.Headers.CacheControl = "private, max-age=86400"; // icons do not change; the phone may keep them
     return Results.File(png, "image/png");
 });
-app.MapPost("/api/apps/open", (string id, AppCatalog apps, CancellationToken ct) =>
-    apps.Open(id, ct) is { } error ? Results.BadRequest(new { error }) : Results.Ok(new { ok = true }));
+app.MapPost("/api/apps/open", (string id, int? screen, AppCatalog apps, CancellationToken ct) =>
+    apps.Open(id, ct, screen) is { } error ? Results.BadRequest(new { error }) : Results.Ok(new { ok = true }));
 
 // ?name=X ends every instance of X; ?pid=N ends one process together with its children.
 app.MapPost("/api/procs/kill", (string? name, int? pid, ProcessMonitor procs, ConfigStore cfg) =>

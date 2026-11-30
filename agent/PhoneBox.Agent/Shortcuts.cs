@@ -483,7 +483,7 @@ public static class Shortcuts
     /// which lets it pass the right to come forward to any process; the app, or the launcher it starts through, then
     /// takes it when its window opens. The right ends with the user's next input.
     /// </summary>
-    private static void LetTheNewWindowComeForward()
+    internal static void LetTheNewWindowComeForward()
     {
         try { if (KeySender.NudgeInput()) AllowSetForegroundWindow(-1 /* ASFW_ANY */); } catch { }
     }
