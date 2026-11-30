@@ -12,6 +12,12 @@
   Credential Manager, where its sign-in is kept, and the card said "Not signed in to Antigravity CLI". Now the agent
   checks whether Credential Manager holds agy's sign-in (`gemini:antigravity`, its presence only) and then runs agy as
   it is; without one, agy runs as before, so a CLI without a sign-in still doesn't open a browser.
+- Discord: a **Soundboard** tab in the Discord widget's Side by side layout. While you are in a voice channel it lists
+  the sounds Discord lets you play there (Discord's own first, then each server's) as keys with their emoji, and a tap
+  plays one in the call. It needs no new approval in Discord (it uses the voice permission PhoneBox already has), the
+  list is read only while the tab is on screen, and playing needs the widget's Control like mute and deafen; only a
+  sound from the list the agent read plays. Discord's cooldown and Nitro limits stay, with Discord's own message
+  (#922).
 
 ## 0.10.1 — 2026-11-29
 
