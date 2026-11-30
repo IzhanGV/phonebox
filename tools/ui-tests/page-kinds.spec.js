@@ -54,3 +54,16 @@ test('a rule can open a popup page on the panel, with its size, and a tap outsid
   await page.locator('#popup').click({ position: { x: 8, y: 180 } });
   await expect(page.locator('#popup')).toBeHidden();
 });
+
+test('a widget that asks for its own data loads inside a popup page', async ({ page }) => {
+  const pop = { id: 'dc', title: 'Dc', icon: '💬', popup: true, widgets: [
+    { id: 'f', type: 'discord', x: 0, y: 0, w: 6, h: 6, options: { layout: 'focus' } },
+    { id: 'l', type: 'discord', x: 6, y: 0, w: 6, h: 6, options: {} }] };
+  await open(page, { pages: [pages[0], pop] });
+  await page.goto('/panel/');
+  await expect(page.locator('.w-clock').first()).toBeVisible();
+  await page.evaluate(() => fetch('/api/rules/test', { method: 'POST', body: JSON.stringify({ id: 'r', then: 'goto', page: 'dc' }) }));
+  await expect(page.locator('#popup')).toBeVisible();
+  await expect(page.locator('#popup .dcf')).toBeVisible();
+  await expect(page.locator('#popup .dc-top')).toBeVisible();
+});

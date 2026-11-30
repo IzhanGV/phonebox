@@ -1841,6 +1841,8 @@ let popOpenedAt = 0;
 let rulePopup = null;        // { rule, hold, priority } while the open popup is a rule's
 let pendingPopup = null;     // a rule's popup waiting until you are done
 const shownPage = () => (openPop ? openPop.pi : curPage);
+/** The page in front: the open popup, or else the one swiped to. Widgets that poll only on screen ask this. */
+export const frontPage = () => (openPop ? openPop.page : pages[curPage]);
 let lastHour12 = null;
 
 export const isPortrait = () => window.innerHeight > window.innerWidth * 1.05;
@@ -2087,7 +2089,7 @@ const photoBg = new Map(); // page id -> { layer, front, inflight, nextAt, urls,
 
 function bgVisible(id) {
   // a neighbour page and the night screen keep ticking too: only the shown page may change its background
-  return !nightOn && pages[curPage]?.id === id;
+  return !nightOn && frontPage()?.id === id;
 }
 
 async function bgNext(st) {

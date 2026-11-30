@@ -1,4 +1,4 @@
-import { $, API, D, curPage, pages, PANEL_HEADERS, PREVIEW, LOCALE, Q_STYLE, api, bridge, cfg, cfgVersion, configMark, configReadSince, localWriteStored, loadConfig, color, cssVar, rulesPaused, toggleRulesPause, fillIcon, fmtDur, fmtHM, fmtMem, fmtReset, gotoPageRef, gpuMem, gpusOf, h, en, haptic, icon, openSheet, paceInfo, pad, pairedPcs, quotaProviders, r1, shortDur, shortGpu, store, switchPc, t, tick, toast, transport, emo, labelled, rich, tp, tpv, quotaText } from '../main.js';
+import { $, API, D, curPage, pages, PANEL_HEADERS, PREVIEW, LOCALE, Q_STYLE, api, bridge, cfg, cfgVersion, configMark, configReadSince, localWriteStored, loadConfig, color, cssVar, rulesPaused, toggleRulesPause, fillIcon, fmtDur, fmtHM, fmtMem, fmtReset, gotoPageRef, gpuMem, gpusOf, h, en, haptic, icon, openSheet, paceInfo, pad, pairedPcs, quotaProviders, r1, shortDur, shortGpu, store, switchPc, t, tick, toast, transport, emo, labelled, rich, tp, tpv, quotaText, frontPage } from '../main.js';
 import { W } from '../registry.js';
 import { canKillAnywhere, dialEl, every } from './helpers.js';
 import { voiceTap } from './discord-voice.js';
@@ -163,7 +163,7 @@ W.hadash = {
     // Home Assistant is asked only while the widget is on screen (not on a neighbouring page, a Smart Stack card that
     // isn't showing or with the app in the background); it catches up within a second of showing. A dashboard
     // already open stays loaded, so that going back to the page does not sign in and load it again.
-    const visible = () => box.isConnected && !document.hidden && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
+    const visible = () => box.isConnected && !document.hidden && frontPage() === page && !box.closest('.stack-item:not(.active)');
     const check = async () => {
       if (gone) return;
       if (!visible() || Date.now() < due) { timer = setTimeout(check, 1000); return; }
@@ -327,7 +327,7 @@ const dcShareAct = async (action, pid) => {
 const dcLive = () => h('span', 'dcf-badge', t('w.discord.live'));
 // what the agent's soundboard codes mean (PlaySoundAsync); 'refused' shows Discord's own words instead
 const DC_SOUND_ERRORS = { off: 'w.discord.soundsControl', noCall: 'w.discord.soundsJoin', unknown: 'w.discord.failed', notConnected: 'panel.connecting' };
-const dcVisible = (box, page) => box.isConnected && !document.hidden && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
+const dcVisible = (box, page) => box.isConnected && !document.hidden && frontPage() === page && !box.closest('.stack-item:not(.active)');
 
 // The Discord widget's "side by side" layout (layout: focus), sized for a tablet or a large widget: on the left the server switcher (with the
 // servers used lately), the channel you are in with who is there, and round call buttons (mic, sound, screen share,
@@ -1233,7 +1233,7 @@ W.discord = {
     // In a channel the widget asks every 500 ms so the speaking ring follows the voice (a local request, answered
     // from the agent's memory); otherwise every 2 s as before. Off screen (a neighbouring page, a Smart Stack card
     // that isn't showing, the app in the background) it doesn't ask at all, and catches up within 250 ms of showing.
-    const visible = () => box.isConnected && !document.hidden && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
+    const visible = () => box.isConnected && !document.hidden && frontPage() === page && !box.closest('.stack-item:not(.active)');
     let next = 0, asking = false, shown = false;
     const poll = () => {
       const now = visible();
