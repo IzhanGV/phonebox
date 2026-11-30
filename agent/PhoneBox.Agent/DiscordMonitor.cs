@@ -17,7 +17,7 @@ public sealed record DiscordNotification(long Ts, string Title, string Body);
 public sealed record DiscordSnapshot(bool Connected, string? Error, string? User, bool Muted, bool Deafened,
     string? ChannelId, string? ChannelName, string? ChannelKind, IReadOnlyList<DiscordMember> Members,
     IReadOnlyList<DiscordChannel> Channels, IReadOnlyList<DiscordNotification> Notifications,
-    string? InputMode = null, bool PttKey = false);
+    string? InputMode = null, bool PttKey = false, DiscordVoice? Voice = null);
 
 /// <summary>
 /// Discord through the desktop app's local IPC (the same one rich presence uses: a named pipe on Windows, a socket on
@@ -267,7 +267,8 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
                 PublishPoll(rev, vs?["mute"]?.GetValue<bool>() == true, vs?["deaf"]?.GetValue<bool>() == true,
                     new DiscordSnapshot(true, null, user, false, false,
                         sel?["id"]?.GetValue<string>(), sel is null ? null : (sel["name"]?.GetValue<string>() ?? (kind == "call" ? "Direct call" : "Call")), kind, members, channels, [],
-                        inputMode, pttKey));
+                        inputMode, pttKey,
+                        VoiceControl(config.Get()) ? VoiceOf(vs, UserVolumesOf(sel?["voice_states"], _meId), _meId) : null));
                 await Task.Delay(2000, ct);
             }
         }
@@ -700,7 +701,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
             if (_closed) return; // the connection this poll came from has ended (ReadLoop)
             var stale = rev != _voiceRev;
             _snap = stale
-                ? snapshot with { Muted = _snap.Muted, Deafened = _snap.Deafened, InputMode = _snap.InputMode, PttKey = _snap.PttKey }
+                ? snapshot with { Muted = _snap.Muted, Deafened = _snap.Deafened, InputMode = _snap.InputMode, PttKey = _snap.PttKey, Voice = _snap.Voice }
                 : snapshot with { Muted = muted, Deafened = deafened };
         }
     }
@@ -722,7 +723,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
     /// The widget's buttons: mute, deafen, inputmode (switch between voice activity and push to talk), leave, join (a
     /// voice channel id from the list the agent already sent).
     /// </summary>
-    public async Task<string?> ActAsync(string action, string? channel)
+    public async Task<string?> ActAsync(string action, string? channel, string? value = null)
     {
         if (!ControlAllowed(config.Get(), action))
             return "controlling Discord is turned off in the widget's settings and in Settings › General › Discord";
@@ -748,6 +749,9 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
                 case "leave": await Request("SELECT_VOICE_CHANNEL", new JsonObject { ["channel_id"] = null }, null, CancellationToken.None); break;
                 case "join" when !string.IsNullOrEmpty(channel) && s.Channels.Any(c => c.Id == channel):
                     await Request("SELECT_VOICE_CHANNEL", new JsonObject { ["channel_id"] = channel, ["force"] = true }, null, CancellationToken.None); break;
+                case var voiceAction when VoiceActions.Contains(voiceAction):
+                    if (await VoiceActAsync(s, voiceAction, channel, value) is { } refused) return refused;
+                    break;
                 default: return "unknown action";
             }
             log.LogInformation("discord: {Action} {Channel}", action, channel);
@@ -764,7 +768,8 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
     /// <param name="action">The action asked for; null asks whether any is allowed (the panel's buttons). The
     /// current-channel bar's own Control option allows only the actions it shows: mute, deafen and leave.</param>
     public static bool ControlAllowed(AgentConfig cfg, string? action = null) =>
-        cfg.Discord.AllowControl || WidgetControl(cfg) || (action is null || BarActions.Contains(action)) && BarControl(cfg);
+        action is not null && VoiceActions.Contains(action) ? VoiceControl(cfg)
+        : cfg.Discord.AllowControl || WidgetControl(cfg) || (action is null || BarActions.Contains(action)) && BarControl(cfg);
 
     /// <summary>The voice actions the current-channel bar's Control option allows.</summary>
     internal static readonly string[] BarActions = ["mute", "deafen", "leave"];
@@ -796,6 +801,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
                 Deafened = vs["deaf"]?.GetValue<bool>() ?? s.Deafened,
                 InputMode = mode ?? s.InputMode,
                 PttKey = mode is null ? s.PttKey : pttKey,
+                Voice = s.Voice is { } voice ? VoiceOf(vs, voice.Users, voice.Self) ?? voice : null,
             };
         }
     }

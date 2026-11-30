@@ -122,7 +122,7 @@ public sealed class AgentConfig
         wallpaperRev = wallpaperRev?.ToString(System.Globalization.CultureInfo.InvariantCulture),
         pages = PagesFor(deviceId).Select(p => new
         {
-            p.Id, p.Title, p.Icon, p.Enabled, p.IdleSec, p.Appearance, p.PhotoBg, p.Upright,
+            p.Id, p.Title, p.Icon, p.Enabled, p.IdleSec, p.Appearance, p.PhotoBg, p.Upright, p.Popup, p.Replaces, p.ShowWhen,
             widgets = (p.Widgets ?? []).Select(w => new
             {
                 w.Id, w.Type, w.X, w.Y, w.W, w.H, w.Appearance, w.Upright,
@@ -574,6 +574,13 @@ public sealed class PageConfig
     /// </summary>
     public bool? Upright { get; set; }
 
+    /// <summary>True: left out of the swipe order and opened over the panel, by a widget's "tapPage" or a page button.</summary>
+    public bool? Popup { get; set; }
+    /// <summary>The id of a page this one is another layout of: shown in its place while <see cref="ShowWhen"/> is active.</summary>
+    public string? Replaces { get; set; }
+    /// <summary>The id of the rule that shows this layout (<see cref="Replaces"/>).</summary>
+    public string? ShowWhen { get; set; }
+
     /// <summary>Create the page from this template (templates.json) when it has no widgets yet.</summary>
     public string? Template { get; set; }
     /// <summary>Pre-0.6.2 fixed page type (home | ai | work | system | procs | deck); migrated to widgets on load.</summary>
@@ -640,7 +647,9 @@ public sealed class RuleConfig
     public string? Match { get; set; }
     /// <summary>CPU percent, or idle minutes.</summary>
     public double? Value { get; set; }
-    /// <summary>goto, notify, push, shortcut or night (the phone shows its night screen while the rule is active).</summary>
+    /// <summary>goto, notify, push, shortcut, night (the phone shows its night screen while the rule is active) or
+    /// layout (nothing but being active, which pages with <see cref="PageConfig.ShowWhen"/> follow) or rest (night
+    /// screen, and the phone's screen off while it is not gaining charge: see <see cref="PhoneRest"/>).</summary>
     public string Then { get; set; } = "goto";
     public string? Page { get; set; }
     public string? Text { get; set; }
@@ -672,7 +681,7 @@ public sealed class RuleConfig
 
     public static readonly string[] Triggers = ["session-waiting", "session-busy", "media-playing", "process-running", "app-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event",
         "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "idle", "time", "push", "quota-above", "review-requested", "ci-failed", "battery-low", "ping-high", "always"];
-    public static readonly string[] Actions = ["goto", "notify", "push", "shortcut", "night"];
+    public static readonly string[] Actions = ["goto", "notify", "push", "shortcut", "night", "layout", "rest"];
 }
 
 /// <summary>Charge guard: keep the phone's battery between Min and Max by switching its power supply.</summary>

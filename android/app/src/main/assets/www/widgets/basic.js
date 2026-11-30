@@ -6,7 +6,7 @@ import { parseWidgets } from './stack.js';
 import { every } from './helpers.js';
 
 function bindProcessLink(box, sortTarget) {
-  if (!hasProcessesPage()) return;
+  if (box.dataset.tapPage || !hasProcessesPage()) return;
   box.style.cursor = 'pointer';
   box.addEventListener('click', () => {
     if (!hasProcessesPage()) return;
@@ -109,9 +109,23 @@ W.forecast = {
 
 W.media = {
   needs: ['state', 'fast', 'media'], // 'media': the agent reads the players every second while this is on screen
-  create(box) {
+  create(box, { o }) {
     box.innerHTML = mediaHtml();
     const q = (s) => box.querySelector(s);
+    // option "skip": jump back or ahead in whatever plays (a video as much as a song), when the player can seek
+    const skips = o.skip === true ? [-30, -10, 10, 30].map((sec) => {
+      const b = h('button', 'm-skip-b', (sec < 0 ? '−' : '+') + Math.abs(sec));
+      b.dataset.skip = sec;
+      b.disabled = true;
+      b.setAttribute('aria-label', (sec < 0 ? '−' : '+') + Math.abs(sec) + ' s');
+      return b;
+    }) : [];
+    if (skips.length) {
+      box.classList.add('has-skip');
+      const row = h('div', 'm-skip', ...skips);
+      row.dir = 'ltr';
+      box.insertBefore(row, q('.m-controls'));
+    }
     const img = q('.art'), vol = q('.volr');
     const sourceIcon = q('.m-source-icon');
     const sourceIcons = {
@@ -178,6 +192,12 @@ W.media = {
       if (media.phone) phoneMediaControl('seek', ms);
       else api('/media/seek?ms=' + ms, 'POST').catch(() => {});
     };
+    skips.forEach((b) => b.addEventListener('click', () => {
+      if (!canScrub()) return;
+      endScrub(false);
+      startScrub(-1, Math.min(Math.max(0, media.durMs - 1000), Math.max(0, nowMs() + Number(b.dataset.skip) * 1000)));
+      endScrub(true);
+    }));
     const startScrub = (id, ms) => { scrub = { id, ms, key: trackKey() }; bar.classList.add('scrubbing'); paintScrub(ms); };
     bar.addEventListener('pointerdown', (e) => {
       if (!canScrub() || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -249,6 +269,7 @@ W.media = {
           return;
         }
         const m = media, a = m?.phone ? phoneAudio() : D.state?.audio; // the volume row follows the song shown
+        skips.forEach((b) => { b.disabled = !canScrub(); });
         vol.disabled = (!a || a.canControl === false);
         box.classList.toggle('volume-unavailable', (!a || a.canControl === false));
         q('.mute').disabled = (!a || a.canControl === false);

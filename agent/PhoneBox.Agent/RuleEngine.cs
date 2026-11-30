@@ -173,6 +173,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 // no event: the phone shows the night screen while the rule is in its active list and goes back when
                 // it leaves it (the list empties on a pause too, so the screen returns then as well)
                 break;
+            // "layout" and "rest" need nothing here either: the panel and PhoneRest follow the active list
         }
     }
 

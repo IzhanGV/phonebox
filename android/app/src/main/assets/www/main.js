@@ -1353,6 +1353,7 @@ armButton($('psAll'), t('panel.tapToConfirm'), async () => {
   setTimeout(loadProcs, 500);
 });
 $('psClose').addEventListener('click', () => { haptic(); closeSheet(); });
+$('popupClose').addEventListener('click', () => { haptic(); closePopup(); });
 
 // ---------------------------------------------------------------- pushed data (webhook API)
 export function applyPushChange(d) {
@@ -1826,6 +1827,11 @@ export let pages = [];       // enabled pages
 export let mounted = [];     // { pi, def, inst, ctx, dirty }
 export let layoutKey = '';
 export let curPage = 0;
+// Popup pages (Settings › Pages) are left out of the swipe order and open over the panel. Their widgets are mounted
+// like any other, under negative page numbers, so they receive data only while their popup is open.
+export let popups = [];      // { page, pi, sec }
+let openPop = null;          // the popup shown now, or null
+const shownPage = () => (openPop ? openPop.pi : curPage);
 let lastHour12 = null;
 
 export const isPortrait = () => window.innerHeight > window.innerWidth * 1.05;
@@ -1835,7 +1841,15 @@ const gridOptions = () => ({ tabletRows: cfg.display?.tabletRows === true });
 
 export function buildLayout() {
   const enabled = (cfg.pages || []).filter((p) => p.enabled !== false && Array.isArray(p.widgets));
-  const next = enabled.length ? enabled : FALLBACK_PAGES;
+  // the editor's preview shows a popup page like any other, so it can be arranged
+  const isPopup = (p) => !PREVIEW && p.popup === true;
+  // A page with "replaces" is another layout of that page: while its rule is active it takes that page's place in the
+  // swipe order, so the other pages stay where they are. It keeps its own id, which the agent uses to find its widgets.
+  const isLayout = (p) => !PREVIEW && !!p.replaces && enabled.some((b) => b !== p && b.id === p.replaces && !b.replaces);
+  const swiped = enabled.filter((p) => !isPopup(p) && !isLayout(p))
+    .map((p) => enabled.find((v) => isLayout(v) && v.replaces === p.id && activeRules.has(v.showWhen)) || p);
+  const next = swiped.length ? swiped : FALLBACK_PAGES;
+  const nextPopups = swiped.length ? enabled.filter(isPopup) : [];
   const viewport = gridForViewport(window.innerWidth, window.innerHeight, gridOptions());
   const portrait = viewport.portrait;
   const designed = designGrid(window.innerWidth, window.innerHeight, gridOptions());
@@ -1844,23 +1858,26 @@ export function buildLayout() {
   const h12 = hour12();
   // the active language belongs in the key: the widgets render their texts once, when they are created; so does the
   // Home Assistant address, which the dashboard widget reads once
-  const key = JSON.stringify([next, cfg.shortcuts, cfg.homeAssistant, cfg.display?.showSeconds, cfg.display?.hour12, h12, cfg.display?.appearance, viewport.cols, viewport.rows, designed.cols, designed.rows, portrait, I18n?.getLang()]);
+  const key = JSON.stringify([next, nextPopups, cfg.shortcuts, cfg.homeAssistant, cfg.display?.showSeconds, cfg.display?.hour12, h12, cfg.display?.appearance, viewport.cols, viewport.rows, designed.cols, designed.rows, portrait, I18n?.getLang()]);
   if (key === layoutKey) return;
   layoutKey = key;
   lastHour12 = h12;
-  const prevId = pages[curPage]?.id;
+  const prevId = baseId(pages[curPage]);
   pages = next;
   for (const m of mounted) { try { m.inst.destroy?.(); } catch (_) {} }
   mounted = [];
   closeSheet();
+  const reopen = openPop?.page.id;
+  closePopup();
   pager.replaceChildren();
+  $('popupPages').replaceChildren();
   // the old layout's backgrounds are gone: release their pictures and stop their requests
   for (const bg of photoBg.values()) {
     for (const u of bg.urls) URL.revokeObjectURL(u);
     bg.inflight?.abort();
   }
   photoBg.clear();
-  pages.forEach((p, pi) => {
+  const buildPage = (p, pi, host) => {
     const grid = h('div', 'grid');
     const pageAppearance = PhoneBoxAppearance.resolve(cfg.display?.appearance, p.appearance);
     // Upright, pack only the widgets this screen's landscape grid shows, so a phone leaves out tablet-only rows
@@ -1883,9 +1900,13 @@ export function buildLayout() {
       box.style.gridArea = `${at.y + 1} / ${at.x + 1} / span ${at.h} / span ${at.w}`;
       grid.appendChild(box);
       const ctx = { page: p, w, o: w.options || {}, box, appearance, at, reflow: () => reflowPage(pi) };
+      // before create: a widget with a tap of its own (CPU and RAM open Processes) leaves it to the chosen page
+      const tapPage = typeof ctx.o.tapPage === 'string' ? ctx.o.tapPage.trim() : '';
+      if (tapPage) box.dataset.tapPage = tapPage;
       let inst;
       try { inst = def.create(box, ctx) || {}; } catch (e) { box.replaceChildren(h('div', 'empty', `${w.type}: ${e.message}`)); inst = {}; }
       PhoneBoxAppearance.widget(box, appearance);
+      if (tapPage) bindTapPage(box, tapPage);
       if (appearance.style === 'glass') glass = true;
       mounted.push({ pi, def: inst.needs ? { ...def, needs: inst.needs, always: inst.always ?? def.always } : def, inst, ctx, dirty: true });
     }
@@ -1908,21 +1929,80 @@ export function buildLayout() {
     }
     PhoneBoxAppearance.page(sec, grid, pageAppearance);
     sec.dataset.id = p.id;
-    pager.appendChild(sec);
+    host.appendChild(sec);
+    return sec;
+  };
+  pages.forEach((p, pi) => buildPage(p, pi, pager));
+  popups = nextPopups.map((page, k) => {
+    const pi = -10 - k;
+    const sec = buildPage(page, pi, $('popupPages'));
+    sec.hidden = true;
+    return { page, pi, sec };
   });
-  const idx = Math.max(0, pages.findIndex((p) => p.id === prevId));
-  if (pagePaused && (pages.length < 2 || (pausedPageId && pages[idx]?.id !== pausedPageId))) {
+  const idx = Math.max(0, pages.findIndex((p) => baseId(p) === prevId));
+  if (pagePaused && (pages.length < 2 || (pausedPageId && pages[idx]?.id !== pausedPageId && baseId(pages[idx]) !== pausedPageId))) {
     pagePaused = false;
     pausedPageId = null;
   }
   buildDots();
   curPage = -1;
   goPage(idx, true);
+  if (reopen) openPopup(reopen);
   requestAnimationFrame(() => setActive(true));
 }
 
-export function activeSet() { return new Set([curPage - 1, curPage, curPage + 1]); }
-export const pageOf = (kind) => mounted.filter((m) => m.pi === curPage && m.def.needs.includes(kind)).length > 0;
+// ---------------------------------------------------------------- another layout of a page while a rule is active
+let activeRules = new Set();
+/** The id a page is known by in the swipe order: the page it replaces, or its own. */
+const baseId = (p) => p?.replaces || p?.id;
+
+/** Called with the agent's list of active rules; the layout is rebuilt only when a page's layout changes. */
+export function applyActiveRules(ids) {
+  const next = new Set(Array.isArray(ids) ? ids : []);
+  const used = (cfg.pages || []).filter((p) => p.replaces && p.showWhen);
+  const changed = used.some((p) => next.has(p.showWhen) !== activeRules.has(p.showWhen));
+  activeRules = next;
+  if (changed) buildLayout();
+}
+
+// ---------------------------------------------------------------- popup pages and "tap opens a page"
+export const findPopup = (ref) => popups.find(({ page }) => page.id === ref || String(page.title || '').toLowerCase() === String(ref).toLowerCase());
+
+export function openPopup(ref) {
+  const pop = findPopup(ref);
+  if (!pop) return false;
+  closeSheet();
+  openPop = pop;
+  for (const p of popups) p.sec.hidden = p !== pop;
+  $('popupTitle').textContent = pop.page.title || pop.page.id;
+  $('popup').hidden = false;
+  lastTouch = Date.now();
+  setActive();
+  return true;
+}
+
+export function closePopup() {
+  if (!openPop) return false;
+  closeSheet(); // a process list opened from the popup belongs to it
+  openPop = null;
+  $('popup').hidden = true;
+  setActive();
+  return true;
+}
+
+/** Makes a widget open a page when tapped anywhere that is not a control of its own. */
+function bindTapPage(box, ref) {
+  box.classList.add('tappable');
+  box.addEventListener('click', (e) => {
+    if (e.target.closest('button, a, input, select, textarea, label, [role="slider"], [data-media]')) return;
+    if (!findPopup(ref) && resolvePage(ref) < 0) return;
+    haptic();
+    gotoPageRef(ref);
+  });
+}
+
+export function activeSet() { return new Set(openPop ? [openPop.pi] : [curPage - 1, curPage, curPage + 1]); }
+export const pageOf = (kind) => mounted.filter((m) => m.pi === shownPage() && m.def.needs.includes(kind)).length > 0;
 export const anyNeeds = (kind) => mounted.some((m) => m.def.needs.includes(kind));
 
 export function runUpdate(m, kind, background = false) {
@@ -2184,6 +2264,7 @@ export let snapTimer = 0;
 /** The width of one page: the pager's, which a docked side page bar makes narrower than the window. */
 const pageWidth = () => pager.clientWidth || window.innerWidth;
 export function goPage(i, instant = false) {
+  closePopup(); // every way of changing page leaves the popup
   i = Math.max(0, Math.min(pages.length - 1, i));
   if (curPage >= 0 && i !== curPage && pagePaused) setPagePaused(false, { feedback: false, resume: false });
   if (!instant) { pager.scrollTo({ left: i * pageWidth(), behavior: 'smooth' }); return; }
@@ -2196,6 +2277,7 @@ export function goPage(i, instant = false) {
 }
 
 export function gotoPageRef(ref) {
+  if (openPopup(ref)) return curPage;
   const n = resolvePage(ref);
   if (n < 0) return -1;
   lastTouch = Date.now();
@@ -2238,11 +2320,11 @@ export function gotoProcesses(sortTarget = 'cpu') {
 }
 
 export const resolvePage = (ref) => {
-  const n = typeof ref === 'number' ? ref - 1 : /^\d+$/.test(String(ref)) ? +ref - 1 : pages.findIndex((p) => p.id === ref || p.title.toLowerCase() === String(ref).toLowerCase());
+  const n = typeof ref === 'number' ? ref - 1 : /^\d+$/.test(String(ref)) ? +ref - 1 : pages.findIndex((p) => p.id === ref || p.replaces === ref || p.title.toLowerCase() === String(ref).toLowerCase());
   return n >= 0 && n < pages.length ? n : -1;
 };
 // this device's own home page (Settings › Phones) comes before the global one
-export const homeIndex = () => { const id = cfg.homePage || cfg.display?.homePage; const i = id ? pages.findIndex((p) => p.id === id) : -1; return i >= 0 ? i : 0; };
+export const homeIndex = () => { const id = cfg.homePage || cfg.display?.homePage; const i = id ? pages.findIndex((p) => p.id === id || p.replaces === id) : -1; return i >= 0 ? i : 0; };
 
 // ================================================================= calm page switching
 // Rules, webhooks and the idle return ask for a page instead of jumping to it. A request waits while you are using the
@@ -2298,7 +2380,7 @@ function idleDue() {
   const maxHold = (dsp().holdMaxMin ?? 30) * 60_000;
   const held = ruleHold && curPage === ruleHold.page && (!maxHold || Date.now() - ruleHold.at < maxHold);
   return !held && Date.now() - Math.max(lastTouch, lastNav) > idle * 1000
-    && (curPage !== homeIndex() || !!sheet || !$('overview').hidden);
+    && (curPage !== homeIndex() || !!sheet || !!openPop || !$('overview').hidden);
 }
 
 function softGo(i) {
@@ -2329,7 +2411,7 @@ function perform(req) {
     if (h && curPage === h.page && h.from !== h.page) softGo(h.from);
   } else {
     ruleHold = null;
-    closeSheet(); closeOverview();
+    closeSheet(); closePopup(); closeOverview();
     softGo(homeIndex());
   }
   if (req.kind !== 'home') lastAutoSwitch = Date.now();
@@ -2842,6 +2924,7 @@ document.addEventListener('keydown', (e) => {
     if (noteEdit) { e.preventDefault(); noteEdit.remove(); return; }
     if (closeSessionDetails()) { e.preventDefault(); return; }
     if (sheet) { e.preventDefault(); closeSheet(); return; }
+    if (closePopup()) { e.preventDefault(); return; }
     $('overview').hidden ? openOverview() : closeOverview();
     return;
   }
@@ -2858,6 +2941,7 @@ window.onAndroidBack = () => {
   if (closeSessionDetails()) return;
   if (!$('overview').hidden) closeOverview();
   else if (sheet) closeSheet();
+  else if (openPop) closePopup();
   else if (curPage !== homeIndex()) goPage(homeIndex(), true);
   else openOverview();
 };
@@ -3038,7 +3122,7 @@ function reconcileUnreachableNight(now = new Date()) {
     && Date.now() - unreachableSince >= delayMin * 60_000;
   const dark = darkRoom && cfg.display?.nightWhenDark === true;
   // a running rule can hold the night screen up (its "night" action): the agent's active list carries ids only, so match them against cfg.rules
-  const ruleNight = (D.state?.rules || []).some((id) => (cfg.rules || []).some((r) => r.id === id && r.then === 'night'));
+  const ruleNight = (D.state?.rules || []).some((id) => (cfg.rules || []).some((r) => r.id === id && (r.then === 'night' || r.then === 'rest')));
   setNight(aodOn ? Date.now() > wakeUntil
     : (isNight(now) || dark || unreachable || ruleNight) && Date.now() > wakeUntil && !isTouching());
 }
@@ -3156,7 +3240,7 @@ export function tick() {
   if (darkSince && !touching && nowMs - Math.max(darkSince, lastUserTouch) > 30_000) darkRoom = true;
   reconcileUnreachableNight(now);
   if (!PREVIEW && idleDue() && !navQueue.some((r) => r.kind === 'home')) {
-    if (curPage === homeIndex()) { closeSheet(); closeOverview(); lastNav = Date.now(); } // only a sheet to close
+    if (curPage === homeIndex()) { closeSheet(); closePopup(); closeOverview(); lastNav = Date.now(); } // only a sheet or popup to close
     else { navQueue.push({ kind: 'home', at: Date.now(), priority: -1 }); pump(); }
   }
   applyBurnIn();
@@ -3400,6 +3484,7 @@ export function applyState(s, replayGen = null) {
   // the "back" event can be missed while offline; the list of active rules settles it
   if (ruleHold && Array.isArray(s.rules) && !s.rules.includes(ruleHold.rule) && Date.now() - ruleHold.at > 8000) requestBack(ruleHold.rule);
   rulesPaused = s.rulesPaused || null;
+  applyActiveRules(s.rules);
   if (!$('overview').hidden) renderRulesBtn();
   {
     const pc = s.pc;

@@ -585,6 +585,13 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
         log.LogInformation("{Device}: phone screen {State}", device, locked ? "asleep" : "awake");
     }
 
+    /// <summary>Turns one phone's screen off, or wakes it and brings the panel back (the "rest" rule action).</summary>
+    public async Task SetScreenAsync(string device, bool asleep, CancellationToken ct) => await ApplyScreenAsync(device, asleep, ct);
+
+    /// <summary>"dumpsys battery" of one phone, or an empty text without adb.</summary>
+    public async Task<string> BatteryDumpAsync(string device, CancellationToken ct) =>
+        FindAdb(cfg.Get().AdbPath) is { } adb ? await Adb(adb, ["-s", device, "shell", "dumpsys", "battery"], ct) : "";
+
     /// <summary>Puts connected phone screens to sleep immediately (e.g. when the lock shortcut is triggered).</summary>
     public async Task SleepPhonesAsync(CancellationToken ct = default)
     {

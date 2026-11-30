@@ -157,6 +157,7 @@ builder.Services.AddSingleton(sp => new LyricsService(sp.GetRequiredService<Conf
 AddMonitor<BatteryMonitor>(builder.Services);
 AddMonitor<RuleEngine>(builder.Services);
 AddMonitor<ChargeGuard>(builder.Services);
+AddMonitor<PhoneRest>(builder.Services);
 // the phone's microphone into a virtual cable (off by default)
 AddMonitor<PhoneMic>(builder.Services);
 builder.Services.AddHostedService<Tray>();
@@ -814,6 +815,7 @@ app.MapGet("/api/discord", (DiscordMonitor dc, ConfigStore cfg) => Results.Json(
     widgetControl = DiscordMonitor.WidgetControl(cfg.Get()),
     chat = DiscordMonitor.ChatWanted(cfg.Get()),
     chatUnread = dc.ChatUnread(),
+    voiceControl = DiscordMonitor.VoiceControl(cfg.Get()),
 }));
 // Screen share (its own switch, off by default): the state, and the running apps (names only) while
 // the phone's share view is open. It needs a widget's control (the global switch is not enough). code: what went wrong, for the panel to say in its language.
@@ -833,8 +835,8 @@ app.MapPost("/api/discord/chat/open", async (DiscordMonitor dc) =>
 app.MapGet("/api/discord/img", async (string kind, string id, string hash, DiscordMonitor dc, CancellationToken ct) =>
     await dc.ImageAsync(kind, id, hash, ct) is { } img
         ? Results.File(img.Data, img.Type, lastModified: null, entityTag: null, enableRangeProcessing: false) : Results.NotFound());
-app.MapPost("/api/discord/{action}", async (string action, string? channel, DiscordMonitor dc) =>
-    await dc.ActAsync(action, channel) is { } error ? Results.BadRequest(new { error }) : Results.Ok(new { ok = true }));
+app.MapPost("/api/discord/{action}", async (string action, string? channel, string? value, DiscordMonitor dc) =>
+    await dc.ActAsync(action, channel, value) is { } error ? Results.BadRequest(new { error }) : Results.Ok(new { ok = true }));
 
 // Steam friends presence; the API key stays on the computer and only the public presence snapshot reaches the phone.
 app.MapGet("/api/steam", (SteamMonitor steam, ConfigStore cfg) =>
@@ -913,6 +915,8 @@ app.MapPost("/api/rules/test", (RuleConfig rule, RuleEngine rules) =>
 {
     if (!RuleConfig.Actions.Contains(rule.Then)) return Results.BadRequest(new { error = "unknown action" });
     if (rule.Then == "night") return Results.BadRequest(new { error = "the night screen requires an active rule" });
+    if (rule.Then == "layout") return Results.BadRequest(new { error = "a page layout requires an active rule" });
+    if (rule.Then == "rest") return Results.BadRequest(new { error = "resting the phone requires an active rule" });
     if (string.IsNullOrWhiteSpace(rule.Id)) rule.Id = "test";
     rules.Test(rule);
     return Results.Ok(new { ok = true });
