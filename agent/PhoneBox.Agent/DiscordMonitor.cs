@@ -280,6 +280,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
             _granted = [];
             ClearShare();
             ClearChat(); // message text never outlives the connection
+            ClearSounds();
             stop.Cancel();
             try { await reader; } catch { }
             if (roomsTask is not null) try { await roomsTask; } catch { }
@@ -645,6 +646,7 @@ public sealed partial class DiscordMonitor(ConfigStore config, ILogger<DiscordMo
             _notesWanted = false;
             ClearShare();
             ClearChat();
+            ClearSounds();
             lock (_lock)
             {
                 _closed = true; // a poll still finishing for this connection must not bring "connected" back

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Discord: a **Soundboard** tab in the Discord widget's Side by side layout. While you are in a voice channel it lists
+  the sounds Discord lets you play there (Discord's own first, then each server's) as keys with their emoji, and a tap
+  plays one in the call. It needs no new approval in Discord (it uses the voice permission PhoneBox already has), the
+  list is read only while the tab is on screen, and playing needs the widget's Control like mute and deafen; only a
+  sound from the list the agent read plays. Discord's cooldown and Nitro limits stay, with Discord's own message
+  (#922).
 - Settings: **Connect Spotify** no longer looks like it does nothing. Saving rebuilt the section, which closed the
   Spotify part and put the sign-in link at the top of the Control Deck card, out of view; now the part stays open and
   the link appears under its buttons. The redirect address is shown from the start, with click to copy, since

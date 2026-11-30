@@ -49,7 +49,8 @@ Add a **Discord** widget to a page in the editor. Options:
 The **Side by side** layout (`layout: focus`) puts on the left a server switcher with the servers you used lately, the
 voice channel you are in with who is there (the speaking ring as in the list), and round call buttons: mic, sound,
 leave, plus **Screen** and **Chat** when screen share and the chat are on. On the right, tabs: the chosen server's voice
-channels as big keys (the one you are in first), the chat and the screen share. Recent notifications show under the
+channels as big keys (the one you are in first), the soundboard while you are in a voice channel (see
+[Soundboard](#soundboard)), the chat and the screen share. Recent notifications show under the
 channels, and the push-to-talk warning under the members, as in the list. Outside a voice channel the left side offers
 **Back to** the channel you were in last. The phone keeps only ids for this, in the panel's local storage: the last
 channel's (`dc-last`) and the servers used lately (`dc-recent`, for the switcher); names always come from Discord. A narrow widget drops the button labels,
@@ -63,6 +64,25 @@ The input mode button (🗣️ voice activity, ✋ push to talk) switches Discor
 key, release delay and sensitivity as they are. When push to talk is on but no key is set in Discord, nobody can hear
 you; the widget then shows a warning, and one more tap switches back to voice activity. It uses the voice permission
 PhoneBox already asks for, so no new approval in Discord is needed.
+
+### Soundboard
+
+In the **Side by side** layout, while you are in a voice channel, a **Soundboard** tab lists the sounds Discord lets
+you play there: Discord's own sounds first, then each server's, the server you are in before the others, each as a key
+with its emoji and name. A tap plays the sound in your voice channel, as Discord's soundboard button does.
+
+- It uses Discord's `GET_SOUNDBOARD_SOUNDS` and `PLAY_SOUNDBOARD_SOUND` over the same local connection, covered by
+  the permissions PhoneBox already has (`rpc`, `rpc.voice.write`): **Discord asks for no new approval**.
+- The agent asks Discord for the list only while the tab is on screen and you are in a voice channel, and reuses it for
+  30 seconds. The phone gets each sound's id, name, Unicode emoji and server, nothing else (not who made it, not
+  the sound itself), at most 300 sounds.
+- Playing needs the same **Control** as mute and deafen: the Discord widget's own, or `discord.allowControl`. The
+  current-channel bar's Control is not enough. Without it the keys show but don't play.
+- The phone sends a sound's id and server; the agent plays only a sound from the list it read itself, for the server
+  it came from, and refuses anything else.
+- Discord's own limits stay: its cooldown between sounds, Nitro for a sound from another server, a channel where you
+  may not use the soundboard. When Discord refuses, the phone shows Discord's own words. If a Discord update no longer
+  knows these commands, the tab says the soundboard is not available, and the rest of the widget works as before.
 
 ### The current-channel bar
 
@@ -84,7 +104,9 @@ widget's own **Control**.
 ### Controlling Discord without the widget
 
 Shortcuts, scripts and custom widgets can use the same actions as the widget's buttons:
-`POST /api/discord/mute`, `/deafen`, `/inputmode`, `/leave` and `/join?channel=<id>` (an id from `GET /api/discord`). By
+`POST /api/discord/mute`, `/deafen`, `/inputmode`, `/leave` and `/join?channel=<id>` (an id from `GET /api/discord`), and
+`POST /api/discord/sound?id=<id>&guild=<server id>` (a sound from `GET /api/discord/sounds`, read while you are in a voice
+channel; no `guild` for Discord's own sounds). By
 default they work only while a Discord widget with **Control** on is on an enabled page. A current-channel bar with its
 own **Control** on allows `mute`, `deafen` and `leave` only (not `inputmode` or `join`). To use them all without a
 widget, turn on **Let shortcuts and custom widgets control Discord** in **Settings › General › Discord**
