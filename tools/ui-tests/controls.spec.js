@@ -443,3 +443,24 @@ test('Control Deck settings update on input without blur and Smart Stack canvas 
   expect(dropRes.id).toMatch(/^card-/);
   expect(dropRes.focus).toBe(25);
 });
+
+// Three hold buttons do not fit side by side in a small widget: they take as many rows as they need.
+test('power buttons in a small widget do not lie on top of each other', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 360 });
+  await page.goto('/panel/style.css');
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem('pb-demo-config', JSON.stringify({ night: { enabled: false }, shortcuts: [],
+      pages: [{ id: 'controls', title: 'Controls', widgets: [{ id: 'control', type: 'power-controls', x: 0, y: 0, w: 3, h: 2, options: {} }] }] }));
+  });
+  await page.goto('/panel/');
+  const buttons = page.getByRole('button', { name: /Hold:/ });
+  await expect(buttons).toHaveCount(3);
+  const boxes = await buttons.evaluateAll((all) => all.map((b) => b.getBoundingClientRect().toJSON()));
+  for (const [i, a] of boxes.entries()) {
+    for (const b of boxes.slice(i + 1)) {
+      const overlaps = a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+      expect(overlaps).toBe(false);
+    }
+  }
+});
