@@ -29,6 +29,9 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         public bool Active;
         public long TrueSince;
         public long FalseSince;
+        // the events a "calendar-soon" rule has acted for since it became active: when windows overlap the condition
+        // never lets go, so the rule acts again for each event that comes up next
+        public readonly HashSet<string> Subjects = [];
     }
 
     // keyed by the rule's serialized form, so editing a rule ends the old version and starts the new one
@@ -92,7 +95,8 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         foreach (var (key, rule) in keys)
         {
             if (!_states.TryGetValue(key, out var st)) _states[key] = st = new RuleState(rule);
-            var (holds, detail) = Allowed(rule, clock) ? Holds(rule) : (false, "");
+            IReadOnlyList<(string Key, string Detail)>? subjects = null;
+            var (holds, detail) = Allowed(rule, clock) ? Holds(rule, out subjects) : (false, "");
             if (holds) { st.FalseSince = 0; if (st.TrueSince == 0) st.TrueSince = now; }
             else { st.TrueSince = 0; if (st.FalseSince == 0) st.FalseSince = now; }
 
@@ -104,12 +108,24 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             {
                 st.Active = true;
                 _fired[rule.Id] = now;
+                foreach (var s in subjects ?? []) st.Subjects.Add(s.Key);
                 log.LogInformation("rule {Id} fired ({Detail})", rule.Id, detail);
                 Do(rule, detail);
+            }
+            else if (sustained && st.Active && cooled && subjects?.Where(s => !st.Subjects.Contains(s.Key)).ToList() is { Count: > 0 } fresh)
+            {
+                // still active, but for other events now (their window overlapped the last one's): act as on a new
+                // window, for those only
+                _fired[rule.Id] = now;
+                foreach (var s in fresh) st.Subjects.Add(s.Key);
+                var again = string.Join(" · ", fresh.Select(s => s.Detail));
+                log.LogInformation("rule {Id} fired again ({Detail})", rule.Id, again);
+                Do(rule, again);
             }
             else if (!holds && st.Active && (now - st.FalseSince >= Math.Max(ReleaseSec, rule.KeepSec) * 1000L || (rule.When == "time" && rule.KeepSec == 0)))
             {
                 st.Active = false;
+                st.Subjects.Clear();
                 log.LogInformation("rule {Id} ended", rule.Id);
                 if (rule.WhileActive) Undo(rule);
             }
@@ -216,6 +232,9 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     internal static int SustainSec(RuleConfig rule) =>
         rule.ForSec > 0 ? rule.ForSec : rule.When is "cpu-above" or "cpu-temp-above" or "gpu-above" or "gpu-temp-above" ? CpuSustainSec : 0;
 
+    /// <summary>"A calendar event starts in N minutes": 10 by default, 1 to 120.</summary>
+    internal static int CalendarSoonMinutes(double? value) => (int)Math.Clamp(Math.Round(value ?? 10), 1, 120);
+
     /// <summary>The CPU temperature (from the hardware sensors) at or above the limit, 85 °C by default.</summary>
     internal static (bool Holds, string Detail) CpuTempAbove(double? temp, double? limit) =>
         temp >= (limit ?? 85) ? (true, $"CPU {temp:0} °C") : (false, "");
@@ -232,33 +251,42 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             ? (true, $"Phone battery {temp:0} °C") : (false, "");
 
     /// <summary>The rule's condition with its "not", together with the further ones: all of them, or any one.</summary>
-    internal (bool Holds, string Detail) Holds(RuleConfig r)
+    internal (bool Holds, string Detail) Holds(RuleConfig r) => Holds(r, out _);
+
+    /// <param name="subjects">What the first condition says holds it now, when it can move from one thing to another (see Check).</param>
+    internal (bool Holds, string Detail) Holds(RuleConfig r, out IReadOnlyList<(string Key, string Detail)>? subjects)
     {
         var any = r.Combine == "any";
-        var first = Judge(r, r.Not);
+        var first = Judge(r, r.Not, out subjects);
         if (r.Also is not { Count: > 0 }) return first;
         var detail = first.Detail;
         var holds = first.Holds;
         foreach (var c in r.Also)
         {
             if (holds == any) break; // decided: one is enough, or one has already failed
-            var next = Judge(new RuleConfig { When = c.When, Match = c.Match, Value = c.Value, Op = c.Op, Arg = c.Arg }, c.Not);
+            var next = Judge(new RuleConfig { When = c.When, Match = c.Match, Value = c.Value, Op = c.Op, Arg = c.Arg }, c.Not, out _);
             holds = next.Holds;
             if (detail.Length == 0 || (any && next.Holds)) detail = next.Detail;
         }
+        if (!holds || !first.Holds) subjects = null;
         return holds ? (true, detail) : (false, "");
     }
 
-    private (bool Holds, string Detail) Judge(RuleConfig condition, bool? not)
+    private (bool Holds, string Detail) Judge(RuleConfig condition, bool? not, out IReadOnlyList<(string Key, string Detail)>? subjects)
     {
-        var result = Check(condition);
-        return not == true ? (!result.Holds, "") : result;
+        var result = Check(condition, out subjects);
+        if (not != true) return result;
+        subjects = null;
+        return (!result.Holds, "");
     }
 
     private static double? Highest(IEnumerable<double?> values) => values.Max();
 
-    private (bool Holds, string Detail) Check(RuleConfig r)
+    /// <param name="subjects">For conditions that can move from one thing to another while they hold (the calendar's next
+    /// events), the things that hold it now, each with its own detail; null for the rest.</param>
+    private (bool Holds, string Detail) Check(RuleConfig r, out IReadOnlyList<(string Key, string Detail)>? subjects)
     {
+        subjects = null;
         var match = r.Match?.Trim() ?? "";
         var names = match.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         switch (r.When)
@@ -307,6 +335,15 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             {
                 var ev = calendar.Current(names);
                 return ev is null ? (false, "") : (true, ev.Title);
+            }
+            case "calendar-soon":
+            {
+                var next = calendar.StartingSoon(names, CalendarSoonMinutes(r.Value));
+                if (next.Count == 0) return (false, "");
+                // the feed tells apart same-titled events at the same time from two calendars, even with the same name;
+                // the start, a recurring event's occurrences
+                subjects = next.Select(e => ($"{e.Source}|{e.Start}|{e.Title}", e.Title)).ToList();
+                return (true, string.Join(" · ", next.Select(e => e.Title)));
             }
             case "cpu-temp-above":
                 return CpuTempAbove(system.Snapshot()?.CpuTemp, r.Value);

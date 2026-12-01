@@ -1014,6 +1014,8 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         </div>
         <div class="row" style="gap:8px"><button class="btn sm" onclick="chargeTest('off')" data-i18n="s.battery.testOff">Test: power off</button><button class="btn sm" onclick="chargeTest('on')" data-i18n="s.battery.testOn">Test: power on</button>
           <span class="hint" id="chargeState"></span></div>
+        <label class="check"><input type="checkbox" data-bind="charge.reminders"> <span data-i18n="s.battery.reminders">USB battery reminders</span></label>
+        <label class="check"><input type="checkbox" data-bind="charge.reminderAutoDismiss"> <span data-i18n="s.battery.reminderAutoDismiss">Dismiss reminders after three seconds</span></label>
       </div>
 
       <div class="card" data-status="batteries.corsair" data-area="device" id="deviceBatteriesCard">
@@ -3783,6 +3785,7 @@ const TRIGGERS = {
   'mic-in-use': { label: 'the microphone is in use', match: 'any app (or: Zoom|Teams)' },
   'camera-in-use': { label: 'the camera is in use', match: 'any app (or: Zoom|Teams)' },
   'calendar-event': { label: 'a calendar event is on', match: 'any event (or: meeting|call)' },
+  'calendar-soon': { label: 'a calendar event starts in', value: 'minutes', def: 10, match: 'any event (or: meeting|call)', valueFirst: true },
   'obs-live': { label: 'OBS is recording or streaming' },
   'cpu-above': { label: 'the CPU is busy', value: '% (for 15 s)', def: 85 },
   'cpu-temp-above': { label: 'the CPU temperature is above', value: '°C (for 15 s)', def: 85 },
@@ -3870,6 +3873,9 @@ function ruleCard(r, i, redraw = renderRules, embedded = false) {
     const trig = TRIGGERS[c.when] || TRIGGERS['session-waiting'];
     const out = [h('button', { class: 'btn sm rnot' + (c.not === true ? ' primary' : ''), type: 'button', title: t('s.r.notHint'), 'aria-pressed': String(c.not === true), onclick: () => put('not', c.not === true ? null : true, true) }, t('s.r.not')),
       sel(c.when, TRIGGERS, (v) => { c.match = null; c.value = null; c.op = null; c.arg = null; put('when', v, true); })];
+    const valueBox = () => trig.value ? [h('input', { type: 'number', min: 0, style: 'width:90px', value: c.value ?? trig.def, oninput: (e) => put('value', e.target.value === '' ? null : +e.target.value) }), h('span', { class: 'hint' }, tl(trig.value))] : [];
+    // "starts in [10] minutes [title]": the number reads as part of the sentence, so it comes before the filter
+    if (trig.valueFirst) out.push(...valueBox());
     // the trigger table keeps English as its key, so the example value inside the box is translated too
     if (trig.match) out.push(field('match', tl(trig.match), 'grow'));
     if (c.when === 'push') out.push(sel(c.op || 'on', PUSH_OPS,
@@ -3886,7 +3892,7 @@ function ruleCard(r, i, redraw = renderRules, embedded = false) {
       }),
       c.op === 'stale' ? h('input', { type: 'number', min: 1, max: 86400, style: 'width:90px', value: c.arg ?? '60', oninput: (e) => put('arg', e.target.value || null) }) : c.op ? field('arg', tl('value'), '') : null,
       c.op === 'stale' ? h('span', { class: 'hint' }, tl('seconds')) : null);
-    if (trig.value) out.push(h('input', { type: 'number', min: 0, style: 'width:90px', value: c.value ?? trig.def, oninput: (e) => put('value', e.target.value === '' ? null : +e.target.value) }), h('span', { class: 'hint' }, tl(trig.value)));
+    if (!trig.valueFirst) out.push(...valueBox());
     return out;
   };
   const also = r.also || [];

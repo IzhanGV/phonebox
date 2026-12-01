@@ -142,7 +142,7 @@ public sealed class AgentConfig
         // names, what a rule reacts to and its action (the phone keeps a rule's page and, for the "night" action,
         // shows the night screen while the rule is active); what a rule matches on stays here
         rules = Rules.Select(r => new { r.Id, r.Name, r.Enabled, r.When, r.Then }),
-        charge = new { Charge.Enabled, Charge.Min, Charge.Max },
+        charge = new { Charge.Enabled, Charge.Min, Charge.Max, Charge.Reminders, Charge.ReminderAutoDismiss },
         // OpenCode prompts: how long the Allow always button waits before it can be pressed (it saves a pattern)
         opencode = new { OpenCode.AlwaysCountdownSec },
         // the WorkBuddy switches as booleans: the phone's self-check card follows them (the
@@ -659,11 +659,11 @@ public sealed class RuleConfig
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public bool Enabled { get; set; } = true;
-    /// <summary>session-waiting, session-busy, media-playing, process-running, app-in-front, mic-in-use, camera-in-use, obs-live, calendar-event, cpu-above, cpu-temp-above, phone-battery-temp-above, idle, time, push.</summary>
+    /// <summary>session-waiting, session-busy, media-playing, process-running, app-in-front, mic-in-use, camera-in-use, obs-live, calendar-event, calendar-soon, cpu-above, cpu-temp-above, phone-battery-temp-above, idle, time, push.</summary>
     public string When { get; set; } = "session-waiting";
     /// <summary>App / process names ("zoom|Teams"), a time window ("22:00-07:00") or a push key, depending on <see cref="When"/>.</summary>
     public string? Match { get; set; }
-    /// <summary>CPU percent, or idle minutes.</summary>
+    /// <summary>CPU percent, idle minutes, or the minutes before a calendar event starts.</summary>
     public double? Value { get; set; }
     /// <summary>goto, notify, push, shortcut, night (the phone shows its night screen while the rule is active) or
     /// layout (nothing but being active, which pages with <see cref="PageConfig.ShowWhen"/> follow) or rest (night
@@ -708,7 +708,7 @@ public sealed class RuleConfig
     public string? App { get; set; }
     public int? Screen { get; set; }
 
-    public static readonly string[] Triggers = ["session-waiting", "session-busy", "media-playing", "process-running", "app-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event",
+    public static readonly string[] Triggers = ["session-waiting", "session-busy", "media-playing", "process-running", "app-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event", "calendar-soon",
         "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "idle", "time", "push", "quota-above", "review-requested", "ci-failed", "battery-low", "ping-high", "always",
         "window-title", "fullscreen", "audio-output", "mic-muted", "discord-voice", "media-title", "ram-above", "gpu-above", "gpu-temp-above", "phone-battery-below"];
     public static readonly string[] Actions = ["goto", "notify", "push", "shortcut", "night", "layout", "rest", "open-app"];
@@ -729,6 +729,10 @@ public sealed class RuleCondition
 public sealed class ChargeConfig
 {
     public bool Enabled { get; set; }
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool Reminders { get; set; }
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool ReminderAutoDismiss { get; set; }
     public int Min { get; set; } = 50;
     public int Max { get; set; } = 80;
     /// <summary>"ha" (a Home Assistant switch entity) or "shortcuts" (one shortcut for power on, one for off).</summary>
@@ -1355,7 +1359,7 @@ public sealed partial class ConfigStore(string path)
         return c;
     }
 
-    private static double ClampRuleValue(string when, double value) =>
+    private static double ClampRuleValue(string when, double value) => when == "calendar-soon" ? RuleEngine.CalendarSoonMinutes(value) :
         Math.Clamp(value, 0, when switch { "idle" => 1440, "ping-high" => 10000, "gpu-temp-above" => 150, _ => 100 });
 
     // seconds without an update: 1 s to a day, a minute when the box was left empty or holds text ("Infinity" too)
