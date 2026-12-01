@@ -601,6 +601,20 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         return (title.TrimEnd('\r', '\n'), props.Contains("_NET_WM_STATE_FULLSCREEN"));
     }
 
+    /// <summary>
+    /// The class of the window in front under X11 ("XTerm", "firefox"). Only xdotool from 2021 on can name it itself
+    /// (Ubuntu and Debian ship an older one), so otherwise xprop is asked for the window's WM_CLASS.
+    /// </summary>
+    internal static string? X11Class(Func<string, string[], string?> run)
+    {
+        if (run("xdotool", ["getactivewindow", "getwindowclassname"])?.Trim() is { Length: > 0 } named) return named;
+        var id = run("xdotool", ["getactivewindow"])?.Trim();
+        if (string.IsNullOrEmpty(id) || !id.All(char.IsAsciiDigit)) return null;
+        // WM_CLASS(STRING) = "instance", "Class"
+        var quoted = (run("xprop", ["-id", id, "WM_CLASS"]) ?? "").Split('"');
+        return quoted.Length >= 4 && quoted[3].Length > 0 ? quoted[3] : null;
+    }
+
 #if !WINDOWS
     private (string Title, bool Fullscreen)? _window;
     private long _windowAt;
@@ -645,7 +659,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         if (OperatingSystem.IsMacOS())
             return Sh.Run("osascript", "-e", "tell application \"System Events\" to get name of first process whose frontmost is true")?.Trim() is { Length: > 0 } app ? app : null;
         if (Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null)
-            return Sh.Run("xdotool", "getactivewindow", "getwindowclassname")?.Trim() is { Length: > 0 } cls ? cls : null;
+            return X11Class(Sh.Run);
         return KWin()?.Current() is { Length: > 0 } front ? front : null;
     }
 

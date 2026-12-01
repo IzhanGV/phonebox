@@ -80,6 +80,19 @@ public class RuleConditionTests : IDisposable
     }
 
     [Fact]
+    public void X11ClassAsksXpropWhenXdotoolCannotNameIt()
+    {
+        static Func<string, string[], string?> Tools(string? named, string? id, string? props) => (tool, args) =>
+            tool == "xprop" ? props : args.Length == 2 ? named : id;
+
+        Assert.Equal("firefox", RuleEngine.X11Class(Tools("firefox\n", "7", null)));
+        Assert.Equal("XTerm", RuleEngine.X11Class(Tools(null, "7\n", "WM_CLASS(STRING) = \"xterm\", \"XTerm\"\n")));
+        Assert.Null(RuleEngine.X11Class(Tools(null, "7", "WM_CLASS:  not found.\n")));
+        Assert.Null(RuleEngine.X11Class(Tools(null, "7", null))); // no xprop
+        Assert.Null(RuleEngine.X11Class(Tools(null, null, null))); // no xdotool, or no window in front
+    }
+
+    [Fact]
     public void FrontWindowConditionsReadTheTitleAndFullScreen()
     {
         _engine.WindowProbe = () => ("Vídeo - YouTube", true);
