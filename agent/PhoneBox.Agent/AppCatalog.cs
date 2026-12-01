@@ -179,6 +179,10 @@ public sealed partial class AppCatalog(ConfigStore config, ILogger<AppCatalog> l
         // a rule is the computer's own setting; the phone may open apps only while the widget is on a page
         if (!fromRule && !OpenAllowed()) return "Add an All apps widget to a page to open apps from the phone";
         if (Find(id) is not { } app) return "Unknown app";
+#if !WINDOWS
+        // here the system places the window: settings brought from a Windows computer still open their app
+        screen = null;
+#endif
         if (screen is { } n && (n < 1 || n > Screens().Count)) return "That screen is not connected";
 #if WINDOWS
         if (app.Path.StartsWith(AppsFolder, StringComparison.Ordinal)) return OpenOnWindows(app, screen, ct);

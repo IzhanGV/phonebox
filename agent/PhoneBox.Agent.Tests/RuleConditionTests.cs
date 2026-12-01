@@ -62,6 +62,24 @@ public class RuleConditionTests : IDisposable
     }
 
     [Fact]
+    public void X11WindowReadsTheTitleAndFullScreen()
+    {
+        static Func<string, string[], string?> Tools(string? id, string? props, string? title) => (tool, args) =>
+            tool == "xprop" ? props : args[0] == "getactivewindow" ? id : title;
+
+        Assert.Equal(("Video - YouTube", true), RuleEngine.X11Window(Tools("4194311\n",
+            "_NET_WM_STATE(ATOM) = _NET_WM_STATE_FULLSCREEN\n_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_NORMAL\n", "Video - YouTube\n")));
+        Assert.Equal(("Editor", false), RuleEngine.X11Window(Tools("7", "_NET_WM_STATE(ATOM) = _NET_WM_STATE_FOCUSED\n", "Editor\n")));
+        // no xprop: the title still counts
+        Assert.Equal(("Editor", false), RuleEngine.X11Window(Tools("7", null, "Editor")));
+        Assert.Null(RuleEngine.X11Window(Tools("7", "_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_DESKTOP\n", "Desktop")));
+        Assert.Null(RuleEngine.X11Window(Tools("7", "_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_DOCK\n", "Panel")));
+        Assert.Null(RuleEngine.X11Window(Tools(null, "", "x"))); // no xdotool, or no window in front
+        Assert.Null(RuleEngine.X11Window(Tools("not a window", "", "x")));
+        Assert.Null(RuleEngine.X11Window(Tools("7", "", null))); // the window closed meanwhile
+    }
+
+    [Fact]
     public void FrontWindowConditionsReadTheTitleAndFullScreen()
     {
         _engine.WindowProbe = () => ("Vídeo - YouTube", true);

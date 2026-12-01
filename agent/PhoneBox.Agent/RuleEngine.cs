@@ -558,7 +558,10 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     private DeckDevice? DefaultAudio(string direction) => AudioProbe is not null ? AudioProbe(direction)
         : deck?.AudioNow().Devices.FirstOrDefault(d => d.Direction == direction && d.Default);
 
-    /// <summary>The title of the window in front and whether it covers its whole screen (Windows only).</summary>
+    /// <summary>
+    /// The title of the window in front and whether it covers its whole screen: Windows, and Linux under X11 (xdotool and
+    /// xprop). Under Wayland and on macOS it cannot be told, so the rules that need it stay off.
+    /// </summary>
     private (string Title, bool Fullscreen)? FrontWindow()
     {
         if (WindowProbe is not null) return WindowProbe();
@@ -574,9 +577,34 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
         var full = GetWindowRect(hwnd, out var r) && r.Left <= bounds.Left && r.Top <= bounds.Top && r.Right >= bounds.Right && r.Bottom >= bounds.Bottom;
         return (title.ToString(), full);
 #else
-        return null;
+        // timed like FrontAppOs: every rule in the same pass reuses one answer
+        if (_windowAt != 0 && Environment.TickCount64 - _windowAt < 1500) return _window;
+        _window = OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null
+            ? X11Window(Sh.Run) : null;
+        _windowAt = Environment.TickCount64;
+        return _window;
 #endif
     }
+
+    /// <summary>
+    /// The window in front under X11, read with a tool runner (its output, or null when it failed): xdotool names the
+    /// window and its title, xprop says whether the window manager shows it full screen. The desktop and the panels are no
+    /// window, as on Windows. Without xprop the title still counts and nothing is full screen.
+    /// </summary>
+    internal static (string Title, bool Fullscreen)? X11Window(Func<string, string[], string?> run)
+    {
+        var id = run("xdotool", ["getactivewindow"])?.Trim();
+        if (string.IsNullOrEmpty(id) || !id.All(char.IsAsciiDigit)) return null;
+        var props = run("xprop", ["-id", id, "_NET_WM_STATE", "_NET_WM_WINDOW_TYPE"]) ?? "";
+        if (props.Contains("_NET_WM_WINDOW_TYPE_DESKTOP") || props.Contains("_NET_WM_WINDOW_TYPE_DOCK")) return null;
+        if (run("xdotool", ["getwindowname", id]) is not { } title) return null;
+        return (title.TrimEnd('\r', '\n'), props.Contains("_NET_WM_STATE_FULLSCREEN"));
+    }
+
+#if !WINDOWS
+    private (string Title, bool Fullscreen)? _window;
+    private long _windowAt;
+#endif
 
 #if WINDOWS
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
