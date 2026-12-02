@@ -1180,16 +1180,16 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
       <div class="card" data-status="updates.auto" data-area="system">
         <h3 data-i18n="s.updates.title">Updates</h3>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="updates.auto"><span></span></label> <span data-i18n="s.updates.auto">Install new releases automatically</span></div>
-        <div class="row" style="margin-bottom:8px"><span>Update from</span> <select id="updSource" data-bind="updates.repo"><option value="ersinkoc/phonebox">The official PhoneBox</option><option value="IzhanGV/phonebox">This unofficial build (IzhanGV/phonebox)</option></select></div>
+        <div class="row" style="margin-bottom:8px"><span data-i18n="s.upd.from">Update from</span> <select id="updSource" data-bind="updates.repo"><option value="ersinkoc/phonebox" data-i18n="s.upd.official">The official PhoneBox</option><option value="IzhanGV/phonebox" data-i18n="s.upd.fork">This unofficial build (IzhanGV/phonebox)</option></select></div>
         <p class="hint" style="margin:0 0 12px"><span data-i18n="s.upd.checksBefore">Checks</span> <span id="updRepo"></span> <span data-i18n="s.upd.checksAfter">on GitHub every 6 hours. The phone app is installed over USB without a prompt on the phone; the agent replaces its own files and restarts.</span></p>
         <dl id="updInfo"></dl>
         <div class="row" style="margin-top:12px"><button class="btn" id="updCheck" data-i18n="s.updates.check">Check now</button><button class="btn primary" id="updApply" hidden data-i18n="s.updates.apply">Update now</button><span class="hint" id="updState"></span></div>
       </div>
       <div class="card" data-area="system" id="backupsCard">
-        <h3>Backups of your settings</h3>
-        <p class="hint" style="margin:0 0 12px">A copy of your settings is kept every time PhoneBox starts and before it updates itself (the newest 30, only when something changed). Putting one back replaces the current settings, after copying them too.</p>
+        <h3 data-i18n="s.bak.title">Backups of your settings</h3>
+        <p class="hint" style="margin:0 0 12px" data-i18n="s.bak.hint">A copy of your settings is kept every time PhoneBox starts and before it updates itself (the newest 30, only when something changed). Putting one back replaces the current settings, after copying them too.</p>
         <div id="backupList"></div>
-        <div class="row" style="margin-top:12px"><button class="btn" id="backupNow">Back up now</button><span class="hint" id="backupState"></span></div>
+        <div class="row" style="margin-top:12px"><button class="btn" id="backupNow" data-i18n="s.bak.now">Back up now</button><span class="hint" id="backupState"></span></div>
       </div>
     </section>
 
@@ -5002,6 +5002,7 @@ function applyLanguageUi(langPref) {
   if ($('langSel')) $('langSel').value = I18n.getPref();
   if ($('displayLangSel')) $('displayLangSel').value = I18n.getPref();
   I18n.applyDom();
+  if ($('backupList')) loadBackups(); // its rows are drawn with the language in force
   renderLhmSetup();
   updateStageText();
   $('chargeRangeAnd').textContent = tc('and');
@@ -5357,15 +5358,15 @@ async function loadBackups() {
     h('span', { style: 'flex:1' }, new Date(b.at).toLocaleString() + ' · ' + b.reason.replace(/-/g, ' ')),
     h('span', { class: 'hint' }, Math.max(1, Math.round(b.bytes / 1024)) + ' KB'),
     h('button', { class: 'btn sm', type: 'button', onclick: async () => {
-      if (!confirm('Put back the settings from ' + new Date(b.at).toLocaleString() + '? The current ones are copied first.')) return;
+      if (!confirm(t('s.bak.confirm', { when: new Date(b.at).toLocaleString() }))) return;
       const r = await fetch('/api/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: b.name }) });
-      if (r.ok) { toast('Settings restored'); setTimeout(() => location.reload(), 600); }
-      else toast((await r.json().catch(() => ({}))).error || 'Could not restore', true);
-    } }, 'Restore'))) : [h('span', { class: 'hint' }, 'No copies yet')]));
+      if (r.ok) { toast(t('s.bak.restored')); setTimeout(() => location.reload(), 600); }
+      else toast((await r.json().catch(() => ({}))).error || t('s.bak.failed'), true);
+    } }, t('s.bak.restore')))) : [h('span', { class: 'hint' }, t('s.bak.none'))]));
 }
 $('backupNow').onclick = async () => {
   const r = await (await fetch('/api/backups', { method: 'POST' })).json();
-  $('backupState').textContent = r.name ? 'Copy taken' : 'Nothing changed since the last copy';
+  $('backupState').textContent = r.name ? t('s.bak.taken') : t('s.bak.same');
   loadBackups();
 };
 loadBackups();
