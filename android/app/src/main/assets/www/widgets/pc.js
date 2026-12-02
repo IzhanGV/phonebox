@@ -570,6 +570,13 @@ const dcFocus = {
       return out;
     };
 
+    const sndKey = (snd) => snd.id + ':' + (snd.guildId || '');
+    const sndFavs = () => { try { return new Set(JSON.parse(localStorage.getItem('pb-snd-fav') || '[]')); } catch (_) { return new Set(); } };
+    const toggleSndFav = (snd) => {
+      const f = sndFavs(), k = sndKey(snd);
+      if (!f.delete(k)) f.add(k);
+      try { localStorage.setItem('pb-snd-fav', JSON.stringify([...f])); } catch (_) {}
+    };
     const soundsPanel = (servers, sname) => {
       const c = sounds;
       if (!c) return [note(t('w.loading'))];
@@ -579,15 +586,22 @@ const dcFocus = {
       // Discord's own sounds first, then each server's, the server you are in before the others
       const here = data.snapshot?.channelId ? data.snapshot.channels.find((x) => x.id === data.snapshot.channelId)?.guildId : null;
       const groups = new Map();
-      for (const snd of c.sounds) { const g = snd.guildId || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(snd); }
-      const order = [...groups.keys()].sort((a, b) => (a !== '') - (b !== '') || (b === here) - (a === here));
+      // the sounds held down for a moment become favorites (kept on this phone) and go first, under a star
+      const favs = sndFavs();
+      for (const snd of c.sounds) { const g = favs.has(sndKey(snd)) ? '★' : snd.guildId || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(snd); }
+      const order = [...groups.keys()].sort((a, b) => (b === '★') - (a === '★') || (a !== '') - (b !== '') || (b === here) - (a === here));
       const out = c.control ? [] : [note(t('w.discord.soundsControl'))];
       for (const g of order) {
-        out.push(h('div', 'dcf-cap', g ? (servers.has(g) ? sname(g) : t('w.discord.otherServer')) : 'Discord'));
+        out.push(h('div', 'dcf-cap', g === '★' ? '★' : g ? (servers.has(g) ? sname(g) : t('w.discord.otherServer')) : 'Discord'));
         out.push(h('div', 'dcf-grid dcf-sounds', ...groups.get(g).map((snd) => {
-          const key = snd.id + ':' + (snd.guildId || '');
+          const key = sndKey(snd);
           const b = h('button', 'dcf-snd' + (soundBusy === key ? ' busy' : ''), h('span', 'dcf-sndi', snd.emoji ? emo(snd.emoji) : icon('volume-2')), h('span', null, snd.name));
-          if (c.control && !soundBusy) b.addEventListener('click', () => playSound(snd)); else b.disabled = true;
+          let held = null, wasHeld = false;
+          const drop = () => { clearTimeout(held); held = null; };
+          b.addEventListener('pointerdown', () => { wasHeld = false; drop(); held = setTimeout(() => { held = null; wasHeld = true; haptic(); toggleSndFav(snd); render(true); }, 600); });
+          for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, drop);
+          b.addEventListener('contextmenu', (e) => e.preventDefault());
+          if (c.control && !soundBusy) b.addEventListener('click', () => { if (wasHeld) { wasHeld = false; return; } playSound(snd); }); else b.disabled = true;
           return b;
         })));
       }

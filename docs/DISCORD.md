@@ -69,7 +69,7 @@ PhoneBox already asks for, so no new approval in Discord is needed.
 
 In the **Side by side** layout, while you are in a voice channel, a **Soundboard** tab lists the sounds Discord lets
 you play there: Discord's own sounds first, then each server's, the server you are in before the others, each as a key
-with its emoji and name. A tap plays the sound in your voice channel, as Discord's soundboard button does.
+with its emoji and name. A tap plays the sound in your voice channel, as Discord's soundboard button does. Hold a sound for a moment to make it a favorite (or to take it back out): favorites show first, under a star, and are remembered on that phone.
 
 - It uses Discord's `GET_SOUNDBOARD_SOUNDS` and `PLAY_SOUNDBOARD_SOUND` over the same local connection, covered by
   the permissions PhoneBox already has (`rpc`, `rpc.voice.write`): **Discord asks for no new approval**.
