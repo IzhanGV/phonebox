@@ -616,8 +616,9 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
 #else
         // timed like FrontAppOs: every rule in the same pass reuses one answer
         if (_windowAt != 0 && Environment.TickCount64 - _windowAt < 1500) return _window;
-        _window = OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null
-            ? X11Window(Sh.Run) : null;
+        _window = !OperatingSystem.IsLinux() ? null
+            : Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null ? X11Window(Sh.Run)
+            : WaylandWindows.Read(Sh.Run, Environment.GetEnvironmentVariable) is { } wl ? (wl.Title, wl.Fullscreen) : null; // sway and Hyprland
         _windowAt = Environment.TickCount64;
         return _window;
 #endif
@@ -697,6 +698,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
             return Sh.Run("osascript", "-e", "tell application \"System Events\" to get name of first process whose frontmost is true")?.Trim() is { Length: > 0 } app ? app : null;
         if (Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is null)
             return X11Class(Sh.Run);
+        if (WaylandWindows.Read(Sh.Run, Environment.GetEnvironmentVariable) is { Class: { Length: > 0 } wlClass }) return wlClass; // sway and Hyprland
         return KWin()?.Current() is { Length: > 0 } front ? front : null;
     }
 

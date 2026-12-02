@@ -113,3 +113,57 @@ public class RuleConditionTests : IDisposable
         Assert.False(_engine.Holds(new RuleConfig { When = "discord-voice" }).Holds);
     }
 }
+
+public class WaylandWindowTests
+{
+    private const string SwayTree = """
+    { "type": "root", "focused": false, "nodes": [
+      { "type": "output", "name": "DP-1", "focused": false, "nodes": [
+        { "type": "workspace", "name": "1", "focused": false, "nodes": [
+          { "type": "con", "name": "Terminal", "app_id": "foot", "focused": false, "fullscreen_mode": 0, "nodes": [] },
+          { "type": "con", "name": "Film - Videos", "app_id": "mpv", "focused": true, "fullscreen_mode": 1, "nodes": [] } ] } ] } ],
+      "floating_nodes": [] }
+    """;
+
+    [Fact]
+    public void SwayTellsTheFocusedWindowItsTitleAppAndFullScreen()
+    {
+        var f = WaylandWindows.Sway(SwayTree);
+        Assert.Equal(new WaylandWindows.Front("Film - Videos", true, "mpv"), f);
+    }
+
+    [Fact]
+    public void SwayWithAnXWaylandWindowUsesItsClass() =>
+        Assert.Equal("Steam", WaylandWindows.Sway("""{"nodes":[{"name":"Steam","app_id":null,"window_properties":{"class":"Steam"},"focused":true,"fullscreen_mode":0,"nodes":[]}]}""")!.Class);
+
+    [Fact]
+    public void SwayWithOnlyAFocusedWorkspaceHasNoWindow() =>
+        Assert.Null(WaylandWindows.Sway("""{"nodes":[{"type":"workspace","name":"1","focused":true,"nodes":[]}]}"""));
+
+    [Theory]
+    [InlineData("""{"class":"firefox","title":"Home","fullscreen":0}""", false)]
+    [InlineData("""{"class":"firefox","title":"Home","fullscreen":2}""", true)]
+    [InlineData("""{"class":"firefox","title":"Home","fullscreen":true}""", true)]
+    public void HyprlandTellsTheActiveWindow(string json, bool full) =>
+        Assert.Equal(new WaylandWindows.Front("Home", full, "firefox"), WaylandWindows.Hyprland(json));
+
+    [Fact]
+    public void HyprlandWithNoWindowGivesNothing() => Assert.Null(WaylandWindows.Hyprland("{}"));
+
+    [Fact]
+    public void ADesktopWithoutEitherToolGivesNothing() =>
+        Assert.Null(WaylandWindows.Read((_, _) => null, _ => null));
+
+    [Fact]
+    public void TheToolOfTheRunningDesktopIsTheOneAsked()
+    {
+        var asked = new List<string>();
+        var front = WaylandWindows.Read((tool, _) => { asked.Add(tool); return tool == "swaymsg" ? SwayTree : null; }, k => k == "SWAYSOCK" ? "/run/sway.sock" : null);
+        Assert.Equal(["swaymsg"], asked);
+        Assert.Equal("mpv", front!.Class);
+    }
+
+    [Fact]
+    public void AnAnswerThatIsNotJsonIsNoWindow() =>
+        Assert.Null(WaylandWindows.Read((_, _) => "not json", k => k == "SWAYSOCK" ? "x" : null));
+}
