@@ -114,6 +114,25 @@ public class RuleConditionTests : IDisposable
     }
 }
 
+public class GitHubFollowTests
+{
+    [Fact]
+    public void OnlyRepositoryNamesAreFollowedAtMostTen()
+    {
+        Assert.Equal(["a/b", "ersinkoc/phonebox"], GitHubMonitor.ParseRepos([" a/b ", "https://github.com/ersinkoc/phonebox/", "A/B", "nonsense", "a/..", "a/b/c", ""]));
+        Assert.Equal(GitHubMonitor.MaxFollowed, GitHubMonitor.ParseRepos(Enumerable.Range(0, 15).Select(i => $"a/r{i}")).Count);
+    }
+
+    [Fact]
+    public void AReleaseIsAnnouncedOnceAndNotWhenTheRepositoryIsNewToTheList()
+    {
+        var told = new Dictionary<string, string>();
+        Assert.Empty(GitHubMonitor.News(told, [new GhRelease("a/b", "v1", 0), new GhRelease("c/d", "", 0)]));
+        Assert.Equal(["a/b", "c/d"], GitHubMonitor.News(told, [new GhRelease("a/b", "v2", 0), new GhRelease("c/d", "v1", 0)]).Select(r => r.Repo));
+        Assert.Empty(GitHubMonitor.News(told, [new GhRelease("a/b", "v2", 0)]));
+    }
+}
+
 public class WaylandWindowTests
 {
     private const string SwayTree = """

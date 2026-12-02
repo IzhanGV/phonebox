@@ -1184,6 +1184,18 @@ class MainActivity : Activity(), SensorEventListener {
             return true
         }
 
+        /** Opens a repository's latest release page in the phone's browser; the address is built here from "owner/name". */
+        @JavascriptInterface
+        fun openGitHubRelease(key: String, repo: String): Boolean {
+            if (!ok(key) || !gitHubRepo.matches(repo) || repo.endsWith("/.") || repo.endsWith("/..")) return false
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/$repo/releases/latest"))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            runOnUiThread {
+                try { startActivity(intent) } catch (_: android.content.ActivityNotFoundException) { }
+            }
+            return true
+        }
+
         /**
          * The phone's next alarm clock as {"at": epoch ms}, or "null" when none is set. This is the alarm the Clock app
          * (or any app using AlarmManager.setAlarmClock) shows in the status bar; Android gives it to every app without a

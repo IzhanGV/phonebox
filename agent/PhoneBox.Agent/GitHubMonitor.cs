@@ -1,15 +1,22 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace PhoneBox.Agent;
 
 public sealed record GhPr(string Repo, int Number, string Title, string? Author, bool Draft, string? Review, string? Ci, long Updated);
 
 public sealed record GhSnapshot(string? User, int Notifications, IReadOnlyList<GhPr> ReviewRequests, IReadOnlyList<GhPr> MyPrs,
-    long? UpdatedAt, string? Error);
+    long? UpdatedAt, string? Error)
+{
+    /// <summary>The latest release of each repository a GitHub widget follows.</summary>
+    public IReadOnlyList<GhRelease> Releases { get; init; } = [];
+}
+
+public sealed record GhRelease(string Repo, string Tag, long Published);
 
 /// <summary>Collects a pull request and notification summary through the GitHub CLI (gh) every 3 minutes.</summary>
-public sealed class GitHubMonitor(ILogger<GitHubMonitor> log) : BackgroundService
+public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? cfg = null, PushStore? push = null) : BackgroundService
 {
     private const string Query = """
         query {
@@ -39,15 +46,81 @@ public sealed class GitHubMonitor(ILogger<GitHubMonitor> log) : BackgroundServic
         await Task.Delay(3000, ct);
         while (!ct.IsCancellationRequested)
         {
-            try { _snap = await Fetch(ct); }
+            try { _snap = await Fetch(ct) with { Releases = _snap?.Releases ?? [] }; }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
                 log.LogDebug("github: {Msg}", ex.Message);
                 _snap = (_snap ?? new GhSnapshot(null, 0, [], [], null, null)) with { Error = ex.Message };
             }
+            try { await Follow(ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex) { log.LogDebug("github releases: {Msg}", ex.Message); }
             await Wake.Delay(TimeSpan.FromMinutes(3), ct);
         }
+    }
+
+    internal const int MaxFollowed = 10;
+
+    /// <summary>"owner/name" or a github.com address per line; anything else is left out (the name goes into an API path).</summary>
+    internal static List<string> ParseRepos(IEnumerable<string> lines) => lines
+        .Select(l => Regex.Replace(l.Trim(), @"^(https?://)?(www\.)?github\.com/", "", RegexOptions.IgnoreCase).TrimEnd('/'))
+        .Where(l => Regex.IsMatch(l, @"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$") && !l.EndsWith("/.") && !l.EndsWith("/.."))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Take(MaxFollowed)
+        .ToList();
+
+    private List<string> Followed() => cfg is null ? [] : ParseRepos(cfg.Get().Widgets(enabledPagesOnly: true)
+        .Where(w => w.Type == "github")
+        .SelectMany(w => w.Opt("repos") is { ValueKind: JsonValueKind.Array } a
+            ? a.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList()
+            : []));
+
+    /// <summary>
+    /// Which releases are news: one whose repository was already followed and had another tag. A repository seen for the
+    /// first time is only remembered. <paramref name="told"/> is brought up to date.
+    /// </summary>
+    internal static List<GhRelease> News(Dictionary<string, string> told, IEnumerable<GhRelease> releases)
+    {
+        var news = new List<GhRelease>();
+        foreach (var r in releases)
+        {
+            if (told.TryGetValue(r.Repo, out var before) && before != r.Tag && r.Tag.Length > 0) news.Add(r);
+            told[r.Repo] = r.Tag;
+        }
+        return news;
+    }
+
+    private async Task Follow(CancellationToken ct)
+    {
+        var repos = Followed();
+        var found = new List<GhRelease>();
+        foreach (var repo in repos)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(await Gh(["api", $"repos/{repo}/releases/latest"], ct));
+                found.Add(new GhRelease(repo, Str(doc.RootElement, "tag_name") ?? "",
+                    DateTimeOffset.TryParse(Str(doc.RootElement, "published_at"), out var at) ? at.ToUnixTimeMilliseconds() : 0));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                // no release yet (404) is remembered as such, so its first one is announced; any other failure keeps what was shown
+                if (ex.Message.Contains("404")) found.Add(new GhRelease(repo, "", 0));
+                else if (_snap?.Releases.FirstOrDefault(r => r.Repo == repo) is { } old) found.Add(old);
+            }
+        }
+        var snap = _snap ?? new GhSnapshot(null, 0, [], [], null, null);
+        _snap = snap with { Releases = found };
+        if (cfg is null || found.Count == 0) return;
+        var file = System.IO.Path.Combine(cfg.DataDir, "github-releases.json");
+        Dictionary<string, string> told = [];
+        try { told = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file)) ?? []; } catch { }
+        var news = News(told, found);
+        File.WriteAllText(file, JsonSerializer.Serialize(told));
+        foreach (var r in news)
+            push?.Emit("notify", JsonSerializer.SerializeToElement(new { title = "GitHub", text = $"{r.Repo} {r.Tag}", level = "info", wake = false }));
     }
 
     private static async Task<GhSnapshot> Fetch(CancellationToken ct)

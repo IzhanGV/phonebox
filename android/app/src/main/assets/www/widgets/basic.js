@@ -1,4 +1,4 @@
-import { $, API, D, LEVEL_COLOR, alarmWake, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, gotoPageRef } from '../main.js';
+import { $, API, D, bridge, LEVEL_COLOR, alarmWake, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, gotoPageRef } from '../main.js';
 import { W } from '../registry.js';
 import { weekStartDay } from './time.js';
 import { invalidateDeckState } from './controls.js';
@@ -1037,18 +1037,42 @@ W['llama-swap'] = {
 
 W.github = {
   needs: ['work'],
-  create(box) {
+  create(box, { o }) {
     box.style.setProperty('--c', '#c9d1d9');
     const user = h('span', 'w-sum'), bell = h('span', 'gh-bell');
     const rc = h('b'), mc = h('b'), rev = h('div', 'gh-list'), mine = h('div', 'gh-list'), err = h('div', 'gh-err', tp('Waiting for GitHub data…'));
     box.append(h('div', 'w-head', h('span', 's-label', 'GitHub'), user, bell),
       h('div', 'gh-sec', h('span', null, tp('Review requests')), rc), rev,
       h('div', 'gh-sec', h('span', null, tp('My pull requests')), mc), mine, err);
+    // the repositories this widget follows: their latest release, with a dot until it has been tapped
+    const followed = (Array.isArray(o.repos) ? o.repos : []).map((l) => String(l).trim().replace(/^(https?:\/\/)?(www\.)?github\.com\//i, '').replace(/\/+$/, '').toLowerCase());
+    const rels = h('div', 'gh-list');
+    if (followed.length) box.insertBefore(h('div', 'gh-rel', h('div', 'gh-sec', h('span', null, tp('Releases'))), rels), err);
+    const seenTags = () => { try { return JSON.parse(localStorage.getItem('pb-gh-seen') || '{}') || {}; } catch (_) { return {}; } };
+    const markSeen = (repo, tag) => { try { localStorage.setItem('pb-gh-seen', JSON.stringify({ ...seenTags(), [repo]: tag })); } catch (_) {} };
+    const relRow = function (r) {
+      const seen = seenTags();
+      if (seen[r.repo] === undefined) markSeen(r.repo, r.tag); // just added: nothing new about it
+      const fresh = seen[r.repo] !== undefined && seen[r.repo] !== r.tag;
+      const row = h('div', 'gh-pr', h('span', 'ci ' + (fresh ? 'PENDING' : 'none'), fresh ? '\u25cf' : '\u25c7'),
+        h('span', 'rp', r.repo.split('/')[1]), h('span', 'tt', r.tag ? r.tag + ' \u00b7 ' + ago(r.published) : '\u2013'));
+      if (bridge?.openGitHubRelease && !PREVIEW) {
+        row.classList.add('link');
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+        const open = () => { haptic(); markSeen(r.repo, r.tag); bridge.openGitHubRelease(r.repo); this.update(); };
+        row.addEventListener('click', open);
+        row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+      } else row.addEventListener('click', () => { markSeen(r.repo, r.tag); this.update(); });
+      return row;
+    };
     return {
       update() {
         const g = D.work?.github;
         if (!g) return;
-        const rows = Math.max(1, Math.floor((box.clientHeight - 90) / 25));
+        const shown = (g.releases || []).filter((r) => followed.includes(r.repo.toLowerCase()));
+        rels.replaceChildren(...shown.map((r) => relRow.call(this, r)));
+        const rows = Math.max(1, Math.floor((box.clientHeight - 90 - (followed.length ? 25 * (shown.length + 1) : 0)) / 25));
         user.textContent = g.user ? '@' + g.user : '';
         bell.replaceChildren(rich(`🔔 ${g.notifications >= 50 ? '50+' : g.notifications}`));
         rc.textContent = g.reviewRequests.length;
