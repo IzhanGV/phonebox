@@ -75,6 +75,14 @@ public static class AppPaths
         Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
         ?? "0.0.0";
 
+    /// <summary>This fork's build number within <see cref="Version"/> (0 for an official build).</summary>
+    public static int ModRevision =>
+        Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "ModRevision")?.Value is { } v
+        && int.TryParse(v, out var n) && n > 0 ? n : 0;
+
+    /// <summary>The version with the fork's build number: 0.10.6-mod.1, or just 0.10.6 for an official build.</summary>
+    public static string Build => ModRevision > 0 ? $"{Version}-mod.{ModRevision}" : Version;
+
     /// <summary>Writes the default settings file on first run.</summary>
     public static void EnsureConfig()
     {

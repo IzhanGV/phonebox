@@ -87,7 +87,7 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
         var latest = _latest?.Version;
         var appVersion = includeAndroid ? AppVersion : null;
         return new UpdateStatus(AppPaths.Version, appVersion, latest, _latest?.Url,
-            latest is not null && Newer(latest, AppPaths.Version) && (RunningInBundle ? _latest!.AgentDmg : _latest!.AgentZip) is not null,
+            latest is not null && Newer(latest, AppPaths.Build) && (RunningInBundle ? _latest!.AgentDmg : _latest!.AgentZip) is not null,
             includeAndroid && latest is not null && _latest!.Apk is not null
                 && (appVersion is not null && Newer(latest, appVersion) || PhoneRetryPending),
             _lastCheck, _state, _error);
@@ -684,8 +684,21 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
             try { File.Delete(Path.Combine(dir, name)); } catch { } // missing files are fine; File.Delete ignores them
     }
 
-    private static bool Newer(string candidate, string current) =>
-        Version.TryParse(candidate, out var a) && Version.TryParse(current.Split('-')[0], out var b) && a > b;
+    /// <summary>
+    /// The version and this fork's build number of a tag or version name: 0.10.6-mod.2 is (0.10.6, 2); 0.10.6 (official,
+    /// or any other suffix such as -local) is (0.10.6, 0). Null when it is not a version.
+    /// </summary>
+    internal static (Version Version, int Mod)? ParseBuild(string text)
+    {
+        text = text.TrimStart('v', 'V');
+        var dash = text.IndexOf('-');
+        if (!Version.TryParse(dash < 0 ? text : text[..dash], out var version)) return null;
+        var mod = dash < 0 ? null : System.Text.RegularExpressions.Regex.Match(text[dash..], @"-mod\.(\d{1,6})");
+        return (version, mod is { Success: true } ? int.Parse(mod.Groups[1].Value) : 0);
+    }
+
+    internal static bool Newer(string candidate, string current) =>
+        ParseBuild(candidate) is { } a && ParseBuild(current) is { } b && (a.Version > b.Version || a.Version == b.Version && a.Mod > b.Mod);
 
     /// <summary>
     /// Runs adb for the updater, bounded and reaped like every other tool (<see cref="ToolProcess"/>): an install that
@@ -717,7 +730,7 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
             if (name.StartsWith("PhoneBox-", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase)) apk = url;
             if (name.StartsWith("PhoneBoxAgent-", StringComparison.OrdinalIgnoreCase) && name.EndsWith($"-{rid}.zip", StringComparison.OrdinalIgnoreCase)) zip = url;
             if (name.StartsWith("PhoneBox-", StringComparison.OrdinalIgnoreCase) && name.EndsWith($"-{rid}.dmg", StringComparison.OrdinalIgnoreCase)) dmg = url;
-            if (name.StartsWith("SHA256SUMS-", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) sums = url;
+            if (name.StartsWith("SHA256SUMS", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) sums = url;
         }
         var tag = release.GetProperty("tag_name").GetString() ?? "";
         return new Release(tag.TrimStart('v', 'V'), release.GetProperty("html_url").GetString(), apk, zip, sums, dmg);
@@ -812,7 +825,7 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
     internal static bool AppCurrentOn(string dumpsys, string latest) =>
         // the whole versionName field, and only a version that compares: 0.9.25+local or 0.9.26_local installs as before
         System.Text.RegularExpressions.Regex.Match(dumpsys, @"versionName=(\S+)") is { Success: true } m
-        && Version.TryParse(latest, out var l) && Version.TryParse(m.Groups[1].Value.Split('-')[0], out var i) && i >= l;
+        && ParseBuild(latest) is { } l && ParseBuild(m.Groups[1].Value) is { } i && (i.Version > l.Version || i.Version == l.Version && i.Mod >= l.Mod);
 
     internal static string[] PhoneTargets(string[] connected, bool appCurrent, string[] retry) =>
         appCurrent ? connected.Where(retry.Contains).ToArray() : connected;
