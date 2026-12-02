@@ -42,6 +42,7 @@ var configDir = Path.GetDirectoryName(configPath) ?? AppPaths.ConfigDir;
 AppPaths.RestrictConfig(configPath);
 var configStore = new ConfigStore(configPath);
 configStore.PersistGenerated(); // keep the Wi-Fi token stable across restarts
+ConfigBackups.Snapshot(configStore, "start-" + AppPaths.Build); // a way back after an update or a mistake (Settings › General › Backups)
 var lanCfg = configStore.Get().Lan;
 // a port Windows reserves or another program holds would stop the whole agent when it starts listening: Wi-Fi stays off
 // instead, and Settings says why (/api/lan "portProblem")
@@ -400,6 +401,11 @@ app.MapGet("/api/update", (UpdateService upd, ConfigStore cfg, HttpRequest req) 
 // Settings › General: install the phone app on a phone that does not have it yet (local only).
 app.MapPost("/api/phone/install", async (UpdateService upd) =>
     await upd.InstallAppAsync() is { } error ? Results.BadRequest(new { error }) : Results.Ok(new { ok = true }));
+// Copies of the settings (local only, never over Wi-Fi): list, take one now, put one back.
+app.MapGet("/api/backups", (ConfigStore cfg) => Results.Json(new { backups = ConfigBackups.List(cfg) }));
+app.MapPost("/api/backups", (ConfigStore cfg) => Results.Json(new { name = ConfigBackups.Snapshot(cfg, "by-hand"), backups = ConfigBackups.List(cfg) }));
+app.MapPost("/api/backups/restore", (ConfigStore cfg, BackupRestoreRequest body) =>
+    ConfigBackups.Restore(cfg, body.Name) is { } error ? Results.BadRequest(new { error }) : Results.Ok(new { ok = true }));
 app.MapPost("/api/update/check", async (UpdateService upd) => { await upd.CheckAsync(); return Results.Json(upd.Status()); });
 app.MapPost("/api/update/apply", (UpdateService upd) => { _ = Task.Run(() => upd.ApplyAsync()); return Results.Accepted(); });
 

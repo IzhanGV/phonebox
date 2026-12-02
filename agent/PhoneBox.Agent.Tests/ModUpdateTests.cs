@@ -47,3 +47,56 @@ public class ModUpdateTests
     [Fact]
     public void TheBuildNumberIsInTheAssembly() => Assert.True(AppPaths.ModRevision >= 1 && AppPaths.Build.EndsWith($"-mod.{AppPaths.ModRevision}"));
 }
+
+public class ConfigBackupTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "phonebox-backup-" + Guid.NewGuid().ToString("N"));
+    private readonly ConfigStore _store;
+
+    public ConfigBackupTests()
+    {
+        Directory.CreateDirectory(_dir);
+        _store = new ConfigStore(Path.Combine(_dir, "config.json"));
+        Assert.Null(_store.Save("{\"pages\":[{\"template\":\"home\"}]}"));
+    }
+
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
+
+    [Fact]
+    public void ACopyIsTakenOnlyWhenTheSettingsChanged()
+    {
+        Assert.NotNull(ConfigBackups.Snapshot(_store, "start-0.10.6"));
+        Assert.Null(ConfigBackups.Snapshot(_store, "again"));
+        Assert.Single(ConfigBackups.List(_store));
+        Assert.Equal("start-0.10.6", ConfigBackups.List(_store)[0].Reason);
+    }
+
+    [Fact]
+    public void ASettingsFileThatIsGoneComesBackFromTheCopy()
+    {
+        var name = ConfigBackups.Snapshot(_store, "by-hand")!;
+        var original = File.ReadAllText(_store.Path);
+        Assert.Null(_store.Save("{\"pages\":[{\"template\":\"ai\"}]}"));
+        Assert.NotEqual(original, File.ReadAllText(_store.Path));
+        Assert.Null(ConfigBackups.Restore(_store, name));
+        Assert.Equal(original, File.ReadAllText(_store.Path));
+        Assert.Contains(ConfigBackups.List(_store), e => e.Reason == "before-restore"); // what was there is kept too
+    }
+
+    [Theory]
+    [InlineData("../config.json")]
+    [InlineData("config-20260101-000000-x.json.bak")]
+    [InlineData("config-1-2.json")]
+    [InlineData("")]
+    public void OnlyTheCopiesCanBePutBack(string name) => Assert.NotNull(ConfigBackups.Restore(_store, name));
+
+    [Fact]
+    public void OnlyTheNewestCopiesStay()
+    {
+        var folder = Path.Combine(_dir, "backups");
+        Directory.CreateDirectory(folder);
+        for (var i = 0; i < ConfigBackups.Keep + 5; i++) File.WriteAllText(Path.Combine(folder, $"config-2026010{1 + i / 24 % 9}-{i % 24:00}0000-old.json"), "{" + i + "}");
+        Assert.NotNull(ConfigBackups.Snapshot(_store, "new"));
+        Assert.Equal(ConfigBackups.Keep, ConfigBackups.List(_store).Count);
+    }
+}
