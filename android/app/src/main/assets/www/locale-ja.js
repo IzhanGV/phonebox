@@ -1701,6 +1701,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "Repeat the sequence (times, 0 = keep going)": "順序を繰り返す (回数、0 = 続ける)",
       "Review requests, your pull requests with CI, notifications.": "レビュー要求、プール要求 CI知らせを",
       "Repositories to follow (owner/name, one per line)": "フォローするリポジトリ（所有者/名前、1 行に 1 つ）",
+      "Notify about new releases": "新しいリリースを通知する",
       "Right side": "右側",
       "Ring gauge for one metric.": "リングゲージ",
       "Rotate every (seconds)": "毎秒回転",

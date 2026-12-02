@@ -1701,6 +1701,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "Repeat the sequence (times, 0 = keep going)": "Ulangi urutan (kali, 0 = terus berjalan)",
       "Review requests, your pull requests with CI, notifications.": "Pesan review, permintaan tarikanmu dengan CI, pemberitahuan.",
       "Repositories to follow (owner/name, one per line)": "Repositori yang diikuti (pemilik/nama, satu per baris)",
+      "Notify about new releases": "Beri tahu tentang rilis baru",
       "Right side": "Kanan",
       "Ring gauge for one metric.": "Ring gauge untuk satu meter.",
       "Rotate every (seconds)": "Putar setiap (detik)",

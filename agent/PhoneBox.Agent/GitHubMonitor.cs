@@ -70,8 +70,11 @@ public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? cfg =
         .Take(MaxFollowed)
         .ToList();
 
-    private List<string> Followed() => cfg is null ? [] : ParseRepos(cfg.Get().Widgets(enabledPagesOnly: true)
-        .Where(w => w.Type == "github")
+    /// <summary>The repositories of the GitHub widgets; with <paramref name="notifyOnly"/>, of those that announce releases.</summary>
+    private List<string> Followed(bool notifyOnly = false) => cfg is null ? [] : Followed(cfg.Get(), notifyOnly);
+
+    internal static List<string> Followed(AgentConfig config, bool notifyOnly) => ParseRepos(config.Widgets(enabledPagesOnly: true)
+        .Where(w => w.Type == "github" && (!notifyOnly || w.Bool("notify") != false))
         .SelectMany(w => w.Opt("repos") is { ValueKind: JsonValueKind.Array } a
             ? a.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList()
             : []));
@@ -119,7 +122,8 @@ public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? cfg =
         try { told = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file)) ?? []; } catch { }
         var news = News(told, found);
         File.WriteAllText(file, JsonSerializer.Serialize(told));
-        foreach (var r in news)
+        var loud = Followed(notifyOnly: true).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in news.Where(r => loud.Contains(r.Repo)))
             push?.Emit("notify", JsonSerializer.SerializeToElement(new { title = "GitHub", text = $"{r.Repo} {r.Tag}", level = "info", wake = false }));
     }
 

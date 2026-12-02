@@ -1701,6 +1701,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "Repeat the sequence (times, 0 = keep going)": "Opakujte sekvenci (časy, 0 = pokračovat)",
       "Review requests, your pull requests with CI, notifications.": "Požadavky na přezkoumání, vaše pull requesty s CI , notifikace.",
       "Repositories to follow (owner/name, one per line)": "Sledované repozitáře (vlastník/název, jeden na řádek)",
+      "Notify about new releases": "Upozorňovat na nové verze",
       "Right side": "Pravá strana",
       "Ring gauge for one metric.": "Prstencový měřič pro jednu metriku.",
       "Rotate every (seconds)": "Otočit každý (v sekundách)",

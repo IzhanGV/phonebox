@@ -1696,6 +1696,7 @@ window.PhoneBoxLocaleData = Object.assign(window.PhoneBoxLocaleData || {}, {
       "Repeat the sequence (times, 0 = keep going)": "Repetă secvența (de câte ori, 0 = continuu)",
       "Review requests, your pull requests with CI, notifications.": "Cereri de review, pull request-urile tale cu CI, notificări.",
       "Repositories to follow (owner/name, one per line)": "Depozite de urmărit (proprietar/nume, câte unul pe rând)",
+      "Notify about new releases": "Anunță versiunile noi",
       "Right side": "Partea dreaptă",
       "Ring gauge for one metric.": "Indicator circular pentru o metrică.",
       "Rotate every (seconds)": "Comută la fiecare (secunde)",
