@@ -1,4 +1,4 @@
-import { $, API, D, bridge, LEVEL_COLOR, alarmWake, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, gotoPageRef } from '../main.js';
+import { $, API, D, bridge, LEVEL_COLOR, alarmWake, isWorkBuddyApproval, approvals, lightOf, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, whiteChartDash, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, swapGb, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, gotoPageRef } from '../main.js';
 import { W } from '../registry.js';
 import { weekStartDay } from './time.js';
 import { invalidateDeckState } from './controls.js';
@@ -107,6 +107,52 @@ W.forecast = {
   },
 };
 
+// A press on a slider that becomes a drag only once it has been held still for about 300 ms (#881): a quick sideways swipe
+// that starts on the slider turns the page instead of seeking or changing the volume (the element lets the browser pan,
+// so the pager scrolls and the press ends in a pointercancel). A mouse drags at once. A tap that does not move counts as
+// a press at that point. Once armed, the drag keeps the finger: the page does not scroll under it.
+const HOLD_MS = 300, HOLD_SLOP = 8;
+function holdDrag(el, { start, move, end, cancel }) {
+  let p = null; // { id, x, y, armed, timer } while pressed
+  const drop = () => { if (p) clearTimeout(p.timer); p = null; };
+  const arm = () => {
+    if (!p || p.armed) return;
+    if (!el.isConnected) { drop(); return; } // the layout was rebuilt under the finger: this slider is gone
+    if (start(p.x) === false) { drop(); return; }
+    p.armed = true;
+    haptic();
+    try { el.setPointerCapture(p.id); } catch (_) {}
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (p?.armed) return; // a second finger leaves the first one's drag alone
+    drop();
+    p = { id: e.pointerId, x: e.clientX, y: e.clientY, armed: false, timer: 0 };
+    if (e.pointerType === 'mouse') arm(); else p.timer = setTimeout(arm, HOLD_MS);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!p || e.pointerId !== p.id) return;
+    if (p.armed) { move(e.clientX); return; }
+    if (Math.abs(e.clientX - p.x) > HOLD_SLOP || Math.abs(e.clientY - p.y) > HOLD_SLOP) drop(); // a swipe: the page takes it
+  });
+  el.addEventListener('pointerup', (e) => {
+    if (!p || e.pointerId !== p.id) return;
+    const { armed, x } = p;
+    drop();
+    if (armed) end();
+    else if (start(x) !== false) end(); // a tap
+  });
+  el.addEventListener('pointercancel', (e) => {
+    if (!p || e.pointerId !== p.id) return;
+    const { armed } = p;
+    drop();
+    if (armed) cancel();
+  });
+  el.addEventListener('lostpointercapture', (e) => { if (p?.armed && e.pointerId === p.id) { drop(); cancel(); } });
+  el.addEventListener('touchmove', (e) => { if (p?.armed && e.cancelable) e.preventDefault(); }, { passive: false });
+  return drop; // for destroy(): a press still waiting to arm must not arm on a slider that is gone
+}
+
 W.media = {
   needs: ['state', 'fast', 'media'], // 'media': the agent reads the players every second while this is on screen
   create(box, { o }) {
@@ -202,18 +248,16 @@ W.media = {
       endScrub(true);
     }));
     const startScrub = (id, ms) => { scrub = { id, ms, key: trackKey() }; bar.classList.add('scrubbing'); paintScrub(ms); };
-    bar.addEventListener('pointerdown', (e) => {
-      if (!canScrub() || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      clearTimeout(seekTimer);
-      startScrub(e.pointerId, msFrom(e.clientX));
-      try { bar.setPointerCapture(e.pointerId); } catch (_) {}
+    const dropBar = holdDrag(bar, {
+      start: (x) => {
+        if (!canScrub()) return false;
+        clearTimeout(seekTimer);
+        startScrub(0, msFrom(x));
+      },
+      move: (x) => { if (scrub) { scrub.ms = msFrom(x); paintScrub(scrub.ms); } },
+      end: () => endScrub(true),
+      cancel: () => endScrub(false),
     });
-    bar.addEventListener('pointermove', (e) => {
-      if (scrub && e.pointerId === scrub.id) { scrub.ms = msFrom(e.clientX); paintScrub(scrub.ms); }
-    });
-    bar.addEventListener('pointerup', (e) => { if (scrub && e.pointerId === scrub.id) endScrub(true); });
-    bar.addEventListener('pointercancel', () => endScrub(false));
-    bar.addEventListener('lostpointercapture', () => endScrub(false)); // a no-op after pointerup: the scrub has ended
     bar.addEventListener('keydown', (e) => {
       const step = { ArrowRight: 5000, ArrowUp: 5000, ArrowLeft: -5000, ArrowDown: -5000, PageUp: 30000, PageDown: -30000 }[e.key];
       if (step === undefined && e.key !== 'Home' && e.key !== 'End') return;
@@ -256,6 +300,20 @@ W.media = {
     vol.addEventListener('pointerdown', holdVolumeDrag);
     vol.addEventListener('touchstart', holdVolumeDrag, { passive: true });
     vol.addEventListener('pointercancel', cancelVolumeDrag);
+    // Touch and mouse reach the slider through a cover over it, held like the position bar (#881); the slider itself
+    // keeps the keyboard. The cover sets the slider and fires its own input / change events, so the code above runs.
+    const volAt = (x) => {
+      const r = vol.getBoundingClientRect(), thumb = 16;
+      const f = Math.min(1, Math.max(0, (x - r.left - thumb / 2) / Math.max(1, r.width - thumb)));
+      vol.value = String(Math.round(f * 100));
+      vol.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const dropVol = holdDrag(q('.vol-guard'), {
+      start: (x) => { if (vol.closest('.volume-unavailable')) return false; volAt(x); },
+      move: volAt,
+      end: () => vol.dispatchEvent(new Event('change', { bubbles: true })),
+      cancel: cancelVolumeDrag,
+    });
     q('.mute').addEventListener('click', async () => {
       haptic();
       if (media?.phone) { phoneMute(); setTimeout(() => emit('state'), 150); return; } // the phone's own media volume
@@ -290,6 +348,9 @@ W.media = {
           if (!volDragging) { vol.value = a.volume; paintVol(a.volume); }
         } else q('.vol-val').textContent = 'n/a';
         box.classList.toggle('idle', !m);
+        // a player that gives no length (Firefox's own MPRIS player on Linux, #932): an empty bar and no times, not a
+        // "0:00 / 0:00" that reads as the start of the video; a radio stream keeps its LIVE
+        box.classList.toggle('no-length', !!m && !(m.durMs > 0) && m.app !== 'Internet Radio');
         box.classList.toggle('phone-song', !!m?.phone); // its own song needs no computer: the offline message stays off it
         q('.m-swap').hidden = !swapOn; // while the phone has a song, also when the computer shows nothing
         q('.m-swap').classList.toggle('phone', swapPhone);
@@ -317,6 +378,7 @@ W.media = {
           q('.m-dur').textContent = m.playing ? tp('LIVE') : '0:00';
         } else {
           q('.m-dur').textContent = fmtTime(m.durMs);
+          if (!(m.durMs > 0)) { q('.fill').style.width = '0'; q('.m-pos').textContent = '0:00'; } // nothing left from the song before
         }
         // the slider's range and value for assistive technology (its maximum defaults to 100 without this)
         if (m.durMs > 0) {
@@ -336,7 +398,7 @@ W.media = {
           else { img.classList.remove('on'); setArtColor(null); }
         }
       },
-      destroy() { endScrub(false); cancelVolumeDrag(); },
+      destroy() { dropBar(); dropVol(); endScrub(false); cancelVolumeDrag(); },
     };
   },
 };
@@ -360,7 +422,7 @@ W.stat = {
         val.textContent = v;
         unit.textContent = u;
         const pctVal = m.pct?.(s);
-        lbl.textContent = pctVal != null && m.label === 'RAM' ? `${tp('RAM')} (${Math.round(pctVal)}%)` : tp(m.label);
+        lbl.textContent = pctVal != null && (m.label === 'RAM' || m.label === 'SWAP') ? `${tp(m.label === 'RAM' ? 'RAM' : 'SWAP')} (${Math.round(pctVal)}%)` : tp(m.label);
         sub.replaceChildren(h('bdi', null, m.sub?.(s) || ' '));
         chart(canvas, [{ data: hist[m.hist || o.metric] || hist.cpu, color: c, max: m.max(s) }]);
       },
@@ -384,7 +446,7 @@ W.gauge = {
         if (!s) return;
         const raw = m.pct ? m.pct(s) : m.val(s);
         const p = raw == null ? 0 : (raw / (m.pct ? 100 : m.max(s))) * 100;
-        const warn = m.hot ? (raw > m.hot[1] ? '#ef4444' : raw > m.hot[0] ? '#f59e0b' : '') : (p >= 95 ? '#ef4444' : p >= 85 ? '#f59e0b' : '');
+        const warn = m.hot ? (raw > m.hot[1] ? 'var(--err)' : raw > m.hot[0] ? 'var(--warn)' : '') : (p >= 95 ? 'var(--err)' : p >= 85 ? 'var(--warn)' : '');
         dial.style.setProperty('--qc', warn || 'var(--q)');
         // the ring is rebuilt only when it changes: a state frame arrives every second, and most leave it as it was
         const next = ringSvg(p);
@@ -434,11 +496,28 @@ W.chart = {
           main.replaceChildren(h('b', null, v), h('small', null, u), h('span', 'chips', single.sub?.(s) ? h('span', 'chip', h('bdi', null, single.sub(s))) : ''));
           head.lastChild.textContent = single.title?.(s) || '';
         } else {
-          main.replaceChildren(...keys.map((k) => {
+          const white = document.body.dataset.theme === 'white';
+          main.replaceChildren(...keys.map((k, i) => {
             const mm = METRICS[k];
             const [v, u] = metricText(mm, s);
             const e = h('span', 'multi', (k === 'down' ? '↓ ' : k === 'up' ? '↑ ' : tp(mm.label) + ' '), h('b', null, v + ' ' + u));
-            e.style.color = color(mm.color);
+            if (white) {
+              const dash = whiteChartDash(i);
+              const ns = 'http://www.w3.org/2000/svg';
+              const swatch = document.createElementNS(ns, 'svg');
+              swatch.setAttribute('class', 'chart-swatch');
+              swatch.setAttribute('aria-hidden', 'true');
+              swatch.setAttribute('viewBox', '0 0 28 8');
+              const line = document.createElementNS(ns, 'path');
+              line.setAttribute('d', 'M0 4H28');
+              line.setAttribute('stroke', color(mm.color));
+              line.setAttribute('stroke-width', '2');
+              if (dash.length) line.setAttribute('stroke-dasharray', dash.join(' '));
+              swatch.append(line);
+              e.prepend(swatch);
+            } else {
+              e.style.color = color(mm.color);
+            }
             return e;
           }));
           head.lastChild.textContent = isNet && s.ping ? tpv('Ping {ms} · loss {loss}%', { ms: s.ping.ms != null ? Math.round(s.ping.ms) + ' ' + tp('ms') : '—', loss: s.ping.lossPct }) : '';
@@ -470,6 +549,7 @@ W.meters = {
         const s = pc.uptimeSec, d = Math.floor(s / 86400), hr = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
         up.textContent = tp('Up ') + (d ? t('time.dH', { d, h: hr }) : hr ? t('time.hMin', { h: hr, m }) : t('time.min', { m }));
         const rows = [meter(tp('RAM'), `${r1(pc.ramUsedGb)} / ${Math.round(pc.ramTotalGb)} ${tp('GB')}`, (pc.ramUsedGb / pc.ramTotalGb) * 100)];
+        if (pc.swapTotalGb) rows.push(meter(tp('SWAP'), `${swapGb(pc.swapUsedGb)} / ${swapGb(pc.swapTotalGb)} ${tp('GB')}`, (pc.swapUsedGb / pc.swapTotalGb) * 100, cssVar('--swap')));
         // one row per GPU (the integrated one counts its shared memory); named once there is more than one
         const gpus = gpusOf(D.state);
         for (const g of gpus) {
@@ -603,7 +683,7 @@ W.quotas = {
         }
         const st = Q_STYLE[p.id.split('@')[0]] || { color: '#94a3b8', logo: '●' };
         const card = h('div', 'q-card' + (p.limits.length >= 4 ? ' q-card-compact' : ''));
-        card.style.setProperty('--q', st.color);
+        card.style.setProperty('--q', document.body.dataset.theme === 'white' ? st.light || 'var(--muted)' : st.color);
         card.style.flex = needsPaging && ps === 2 ? '1 1 0' : String(Math.max(1, p.limits.length) + 0.3);
         card.appendChild(h('div', 'q-head', h('span', 'q-logo', st.logo), h('span', 'q-name', p.name), h('span', 'q-plan', p.plan),
           p.updatedAt ? h('span', 'q-upd', fmtDur(Date.now() - p.updatedAt) + ' ago') : null));
@@ -616,8 +696,8 @@ W.quotas = {
             dial.style.width = '86px';
             dial.style.height = '86px';
           }
-          if (l.percent >= 95 || l.severity === 'critical') dial.style.setProperty('--qc', '#ef4444');
-          else if (l.percent >= 80 || l.severity === 'warning') dial.style.setProperty('--qc', '#f59e0b');
+          if (l.percent >= 95 || l.severity === 'critical') dial.style.setProperty('--qc', 'var(--err)');
+          else if (l.percent >= 80 || l.severity === 'warning') dial.style.setProperty('--qc', 'var(--warn)');
           dial.innerHTML = ringSvg(l.percent, pace?.elapsed); // numbers only
           const pctEl = h('div', 'q-pct', String(Math.round(l.percent)), h('small', null, '%'));
           if (compact) pctEl.style.fontSize = 'calc(22px * var(--widget-font-scale, 1))';
@@ -707,9 +787,19 @@ W.codexbar = W.quotas;
 W.sessions = {
   needs: ['work', 'tick'],
   create(box) {
+    // The WorkBuddy light lives in this widget's own header and only exists while WorkBuddy sessions and task
+    // progress are both shared. A grey dot would say "nothing to report", not "this is turned off".
+    // Nothing is judged before the first work frame, so the dot is hidden until one arrives: a green dot on a phone
+    // that cannot see the computer would claim "all clear" about work it knows nothing about.
+    const light = cfg.workBuddy?.sessions === true && cfg.workBuddy.showProgress === true ? h('span', 'wb-light') : null;
+    if (light) light.hidden = true;
+    // The last colour written, not the dataset's: the first paint must name itself to a screen reader even when it is
+    // green, which is also the colour a fresh span would carry — a comparison against the DOM would skip that write.
+    let painted = null;
     const sum = h('span', 'w-sum');
+    const head = h('div', 'w-head', h('span', 's-label', t('w.sessions')), light, sum);
     const list = h('div', 's-list', h('div', 'empty', t('sess.waitingData')));
-    box.append(h('div', 'w-head', h('span', 's-label', t('w.sessions')), sum), list);
+    box.append(head, list);
     box.style.setProperty('--c', '#d97757');
     const tokens = (n) => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
     const statusText = (s) => s.status === 'busy' ? t('sess.working') : s.status === 'waiting' ? t('sess.waiting') : s.status === 'shell' ? t('sess.shell') : s.status === 'completed' ? t('sess.completed') : s.status === 'failed' ? t('sess.failed') : s.status === 'stopped' ? t('sess.stopped') : s.status === 'unknown' ? tp('unknown') : s.outcome === 'completed' ? t('sess.completed') : s.outcome === 'failed' ? t('sess.failed') : s.outcome === 'aborted' ? t('sess.aborted') : t('sess.idle');
@@ -877,7 +967,24 @@ W.sessions = {
     return {
       update() {
         const sessions = D.work?.sessions;
-        if (!sessions) return;
+        // Without a work frame there is nothing to judge: the dot goes away instead of keeping the colour of a frame
+        // the phone no longer has. A green one there would claim "all clear" about a computer it cannot see.
+        if (!sessions) { if (light) light.hidden = true; return; }
+        // The light follows only WorkBuddy's rows and its own prompts (lightOf decides); the headline and the list below
+        // keep describing every tool. Written only when the colour changes: the dot is meant to be ignored until it
+        // moves, so nothing here may cause a repaint for its own sake. The count is taken here rather than passed in as
+        // approvals.length, because a Claude prompt must not paint this dot red for a chat that is not on it.
+        if (light) {
+          const verdict = lightOf(sessions, approvals.filter(isWorkBuddyApproval).length, agentClock());
+          light.hidden = false;
+          if (verdict !== painted) {
+            painted = verdict;
+            light.dataset.light = verdict;
+            // the dot is decorative to a screen reader, but the answer itself is worth naming
+            light.setAttribute('role', 'img');
+            light.setAttribute('aria-label', tp(verdict === 'red' ? 'Needs attention' : verdict === 'amber' ? 'Work in progress' : 'All clear'));
+          }
+        }
         const counts = { waiting: 0, busy: 0, shell: 0, idle: 0 };
         sessions.forEach((s) => (counts[s.status] = (counts[s.status] || 0) + 1));
         // the statuses that mean a turn is over count together as finished; unknown gets its own
@@ -901,9 +1008,17 @@ W.sessions = {
           // (Claude, Codex…) send no such flag and never go stale — a since that records the last
           // status change grows on its own while a busy session keeps working.
           const stale = s.tool === 'workbuddy' && s.recent === false;
+          // How far a WorkBuddy chat's own task list has got, keyed by the row's id. The agent sends an entry only
+          // for a chat that has a list, so a row without one draws nothing rather than an empty "0/0" — a chat with
+          // no plan is the ordinary case, not a state worth a line.
+          const progressOf = (s) => D.work?.progress?.[s.id] || null;
           const row = h('button', 'sess ' + s.status + (stale ? ' stale' : ''),
             h('span', 'st'), h('span', 'tl ' + s.tool, toolIcon(s.tool)),
-            h('span', 'sess-main', h('span', 'nm', titleOf(s)), h('span', 'sess-meta', [folderOf(s), [s.model, s.effort].filter(Boolean).join(' · ') || statusText(s)].filter(Boolean).join(' · '))),
+            h('span', 'sess-main', h('span', 'nm', titleOf(s)), h('span', 'sess-meta', [
+              folderOf(s),
+              [s.model, s.effort].filter(Boolean).join(' · ') || statusText(s),
+              progressOf(s) ? tpv('{done}/{total} steps', { done: progressOf(s).done, total: progressOf(s).total }) + (progressOf(s).current ? ' · ' + progressOf(s).current : '') : '',
+            ].filter(Boolean).join(' · '))),
             h('span', 'ds', shortDur(Date.now() - s.since)),
             stale ? h('span', 'stale-badge', tp('stale')) : null);
           row.type = 'button';
@@ -1677,7 +1792,19 @@ W.note = {
       if (!$('overview').hidden) return;
       haptic();
       const wrap = h('div', 'note-edit');
-      wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
+      // where the browser makes the visible area shorter for the keyboard, the editor stays inside it
+      const vv = window.visualViewport;
+      const fit = () => {
+        if (!wrap.isConnected) { vv.removeEventListener('resize', fit); return; } // removed some other way
+        wrap.style.top = vv.offsetTop + 'px';
+        wrap.style.height = vv.height + 'px';
+        wrap.style.bottom = 'auto';
+      };
+      vv?.addEventListener('resize', fit);
+      // every way out closes through here, so no resize listener outlives the editor
+      const close = () => { vv?.removeEventListener('resize', fit); wrap.remove(); };
+      wrap.close = close; // Escape and Back (main.js) close through it too
+      wrap.onclick = (e) => { if (e.target === wrap) close(); };
       const card = h('div', 'note-card');
       const ta = document.createElement('textarea');
       ta.className = 'note-ta';
@@ -1688,7 +1815,7 @@ W.note = {
       ta.rows = 6;
       const row = h('div', 'note-actions');
       const cancel = h('button', 'btn sm', t('w.note.cancel'));
-      cancel.onclick = () => wrap.remove();
+      cancel.onclick = () => close();
       const save = h('button', 'btn primary sm', t('w.note.save'));
       save.onclick = async () => {
         const submitted = ta.value;
@@ -1711,7 +1838,7 @@ W.note = {
           paint();
           // a refresh while the editor was open rebuilt the page under it: draw the new widget from the updated config
           if (!box.isConnected) buildLayout();
-          wrap.remove();
+          close();
         } catch (error) {
           if (error?.status === 409) {
             // a save that timed out may have been stored: then this conflict is our own, so save again on top of it
@@ -1727,7 +1854,7 @@ W.note = {
                 return save.onclick();
               }
             }
-            wrap.remove();
+            close();
             toast(t('w.note.changed'));
             return;
           }
