@@ -1,4 +1,4 @@
-import { $, API, D, bridge, LEVEL_COLOR, alarmWake, isWorkBuddyApproval, approvals, lightOf, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, whiteChartDash, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, swapGb, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, gotoPageRef } from '../main.js';
+import { $, API, D, LEVEL_COLOR, alarmWake, isWorkBuddyApproval, approvals, lightOf, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, bridge, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, whiteChartDash, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, swapGb, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, gotoPageRef } from '../main.js';
 import { W } from '../registry.js';
 import { weekStartDay } from './time.js';
 import { invalidateDeckState } from './controls.js';
@@ -786,7 +786,7 @@ W.codexbar = W.quotas;
 
 W.sessions = {
   needs: ['work', 'tick'],
-  create(box) {
+  create(box, { o }) {
     // The WorkBuddy light lives in this widget's own header and only exists while WorkBuddy sessions and task
     // progress are both shared. A grey dot would say "nothing to report", not "this is turned off".
     // Nothing is judged before the first work frame, so the dot is hidden until one arrives: a green dot on a phone
@@ -798,7 +798,8 @@ W.sessions = {
     let painted = null;
     const sum = h('span', 'w-sum');
     const head = h('div', 'w-head', h('span', 's-label', t('w.sessions')), light, sum);
-    const list = h('div', 's-list', h('div', 'empty', t('sess.waitingData')));
+    // Grid (the default): as many sessions side by side as fit; List: one per row, with room for the whole title (#1147)
+    const list = h('div', 's-list' + (o.layout === 'list' ? ' s-rows' : ''), h('div', 'empty', t('sess.waitingData')));
     box.append(head, list);
     box.style.setProperty('--c', '#d97757');
     const tokens = (n) => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
@@ -958,6 +959,19 @@ W.sessions = {
         .map(([label, value]) => h('div', 'session-cell', h('span', null, tp(label)), h('strong', null, value)))));
       if (s.tool === 'codex' || s.tool === 'grok' || (s.tool === 'antigravity' && s.totalTokens != null) || ((s.tool === 'pi' || s.tool === 'gentle-shell') && s.totalTokens != null)) panel.append(h('p', 'session-note', tp('Token totals are for this local session, not your account allowance.')));
       if (s.tool === 'workbuddy') stopConversation = workbuddyCheck(panel, s);
+      // WorkBuddy step list: each step's name and status, shown when titles are shared
+      const prog = D.work?.progress?.[s.id];
+      if (prog && prog.steps && prog.steps.length > 0) {
+        panel.append(h('div', 'session-section', tp('Steps')));
+        const list = h('div', 'session-steps');
+        for (const step of prog.steps) {
+          const mark = step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '◌' : '○';
+          const cls = 'step-row step-' + step.status;
+          const sub = step.subject || '—';
+          list.append(h('div', cls, h('span', 'step-mark', mark), h('span', 'step-subject', sub)));
+        }
+        panel.append(list);
+      }
       if (s.tool === 'claude') stopConversation = conversationSection(panel, s);
       backdrop.append(panel);
       document.body.append(backdrop);
@@ -1001,6 +1015,11 @@ W.sessions = {
           // names them instead of contradicting the list with "no open sessions"
           || (sessions.length ? tpv('{n} sessions', { n: sessions.length }) : t('w.noOpenSessions'));
         const sorted = [...sessions].sort((a, b) => (S_ORDER[a.status] ?? 9) - (S_ORDER[b.status] ?? 9) || b.since - a.since);
+        // How far a session row itself draws a chat's step list: the agent's switch (a "compact"
+        // or "full" row needs its per-step data). An older agent sends no field, which reads as
+        // off here — the row stays as it was, and the steps keep living in the details panel.
+        const detail = D.work?.workbuddy?.progressDetail === 'compact' ? 'compact'
+          : D.work?.workbuddy?.progressDetail === 'full' ? 'full' : 'off';
         const rows = sorted.length ? sorted.map((s) => {
           // a stale row is one the agent itself judged not recent (WorkBuddy's flag, judged on the
           // computer's clock — the phone never compares its own clock to the computer's): it dims
@@ -1011,14 +1030,27 @@ W.sessions = {
           // How far a WorkBuddy chat's own task list has got, keyed by the row's id. The agent sends an entry only
           // for a chat that has a list, so a row without one draws nothing rather than an empty "0/0" — a chat with
           // no plan is the ordinary case, not a state worth a line.
-          const progressOf = (s) => D.work?.progress?.[s.id] || null;
+          const prog = s.tool === 'workbuddy' ? (D.work?.progress?.[s.id] || null) : null;
+          // compact: a per-step segment bar under the meta line, one segment per step in its state (the agent
+          // sends the states without the names when names are not shared); an older agent's frame has no list,
+          // and the bar then draws plain blocks
+          const bar = prog && detail === 'compact' && prog.total > 0 ? h('span', 'sess-steps sess-steps-bar',
+            prog.steps?.length ? prog.steps.map((st) => h('i', 'step-seg ' + st.status)) : Array.from({ length: Math.min(prog.total, 50) }, () => h('i', 'step-seg'))) : null;
+          // full: every step's name and status expanded under the meta line, in the list's own order
+          const list = prog && detail === 'full' && prog.steps?.length ? h('span', 'sess-steps sess-steps-list',
+            prog.steps.map((st) => h('span', 'sess-step ' + st.status,
+              h('span', 'sess-step-mark', st.status === 'completed' ? '✓' : st.status === 'in_progress' ? '◌' : '○'),
+              h('span', 'sess-step-subject', st.subject || '—')))) : null;
           const row = h('button', 'sess ' + s.status + (stale ? ' stale' : ''),
             h('span', 'st'), h('span', 'tl ' + s.tool, toolIcon(s.tool)),
+            // inside the name's column, so the bar and the list sit under the meta line across its width
             h('span', 'sess-main', h('span', 'nm', titleOf(s)), h('span', 'sess-meta', [
               folderOf(s),
               [s.model, s.effort].filter(Boolean).join(' · ') || statusText(s),
-              progressOf(s) ? tpv('{done}/{total} steps', { done: progressOf(s).done, total: progressOf(s).total }) + (progressOf(s).current ? ' · ' + progressOf(s).current : '') : '',
-            ].filter(Boolean).join(' · '))),
+              // the running step's name, unless the full list below already shows it (past the 50 steps sent, it doesn't)
+              prog ? tpv('{done}/{total} steps', { done: prog.done, total: prog.total })
+                + (prog.current && (detail !== 'full' || !prog.steps?.some((st) => st.status === 'in_progress')) ? ' · ' + prog.current : '') : '',
+            ].filter(Boolean).join(' · ')), bar, list),
             h('span', 'ds', shortDur(Date.now() - s.since)),
             stale ? h('span', 'stale-badge', tp('stale')) : null);
           row.type = 'button';
@@ -1156,7 +1188,32 @@ W.github = {
     box.style.setProperty('--c', '#c9d1d9');
     const user = h('span', 'w-sum'), bell = h('span', 'gh-bell');
     const rc = h('b'), mc = h('b'), rev = h('div', 'gh-list'), mine = h('div', 'gh-list'), err = h('div', 'gh-err', tp('Waiting for GitHub data…'));
+    // the unread notifications themselves (the bell only counts them)
+    const nc = h('b'), notes = h('div', 'gh-list'), noteSec = h('div', 'gh-sec', h('span', null, t('w.gh.notifications')), nc);
+    noteSec.style.display = notes.style.display = 'none'; // until an update has notification rows to show
+    const noteIcon = { PullRequest: '⤴', Issue: '◉', Release: '🏷', CheckSuite: '⚙', Discussion: '💬', Commit: '•' };
+    // GitHub's reason codes, each with its own label; a reason GitHub adds later shows nothing rather than English
+    const noteReason = { assign: 'assign', author: 'author', comment: 'comment', ci_activity: 'ci', invitation: 'invitation',
+      manual: 'manual', mention: 'mention', team_mention: 'teamMention', review_requested: 'review', approval_requested: 'approval',
+      security_alert: 'security', state_change: 'stateChange', subscribed: 'subscribed' };
+    const noteRow = (n) => {
+      const row = h('div', 'gh-pr', h('span', 'ci none', noteIcon[n.type] || '•'),
+        h('span', 'rp', (n.repo.split('/')[1] || n.repo) + (n.number > 0 ? '#' + n.number : '')), h('span', 'tt', n.title));
+      if (noteReason[n.reason]) row.appendChild(h('span', 'rv', t('w.gh.reason.' + noteReason[n.reason])));
+      if (n.updated > 0) { // when it last changed; nothing without a valid time
+        const at = new Date(n.updated);
+        const time = h('time', 'gh-ago', shortDur(Math.max(0, Date.now() - n.updated)));
+        time.dateTime = at.toISOString();
+        row.appendChild(time);
+      }
+      if (n.type === 'PullRequest' && n.number > 0 && bridge?.openGitHubPullRequest && !PREVIEW) {
+        row.classList.add('link');
+        row.addEventListener('click', () => { haptic(); bridge.openGitHubPullRequest(n.repo, n.number); });
+      }
+      return row;
+    };
     box.append(h('div', 'w-head', h('span', 's-label', 'GitHub'), user, bell),
+      noteSec, notes,
       h('div', 'gh-sec', h('span', null, tp('Review requests')), rc), rev,
       h('div', 'gh-sec', h('span', null, tp('My pull requests')), mc), mine, err);
     // the repositories this widget follows: their latest release, with a dot until it has been tapped
@@ -1187,7 +1244,17 @@ W.github = {
         if (!g) return;
         const shown = (g.releases || []).filter((r) => followed.includes(r.repo.toLowerCase()));
         rels.replaceChildren(...shown.map((r) => relRow.call(this, r)));
-        const rows = Math.max(1, Math.floor((box.clientHeight - 90 - (followed.length ? 25 * (shown.length + 1) : 0)) / 25));
+        // the list is the widget's own option (off by default); the agent sends no titles while no widget asks for them
+        const items = o?.notifications === true ? g.notificationItems || [] : [];
+        // notifications get up to half the rows, and only rows the two pull request lists (one row each at least) leave
+        // over: a short widget shows no notification rows rather than clipping its pull requests
+        const height = box.clientHeight - (followed.length ? 25 * (shown.length + 1) : 0); // the releases take their rows first
+        const withNotes = Math.floor((height - 118) / 25);
+        const nNotes = items.length ? Math.max(0, Math.min(items.length, Math.floor(withNotes / 2), withNotes - 2)) : 0;
+        noteSec.style.display = notes.style.display = nNotes ? '' : 'none';
+        const rows = nNotes ? withNotes - nNotes : Math.max(1, Math.floor((height - 90) / 25));
+        nc.textContent = g.notifications >= 50 ? '50+' : g.notifications;
+        notes.replaceChildren(...items.slice(0, nNotes).map(noteRow));
         user.textContent = g.user ? '@' + g.user : '';
         bell.replaceChildren(rich(`🔔 ${g.notifications >= 50 ? '50+' : g.notifications}`));
         rc.textContent = g.reviewRequests.length;

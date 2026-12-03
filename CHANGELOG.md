@@ -2,11 +2,61 @@
 
 ## Unreleased
 
+## 0.10.10 — 2026-12-03
+
+- **Clipboard history** widget (Computer, Windows): the last 10 texts copied on the computer, kept in memory only;
+  tap one to copy it again, and optionally paste it into the window in front. Nothing is recorded until the widget's
+  **Remember what is copied** option is turned on, copies Windows marks as private are skipped, and only a phone whose
+  own pages show the widget gets the list; see PRIVACY.md (#1171, #1179,
+  [ibrahimiskandar](https://github.com/ibrahimiskandar)).
+- OBS mixer widget: a **Fader layout** option, Horizontal (as before) or Vertical, with the audio mixers' upright
+  faders side by side (#1174, request by [Arianshabaani](https://github.com/Arianshabaani)).
+- Page dots and the Allow / Deny buttons can go down the left or right edge of the screen (Settings › General ›
+  **Page dots and the Allow / Deny buttons on a side of the screen**), for a phone on a stand whose bottom edge is hard
+  to reach. Off by default; a side wins over "at the top", which settings then grey out (#1116, #1182,
+  [Varucard](https://github.com/Varucard)).
+- GitHub widget: a **List the unread notifications** option (off by default) lists the newest unread notifications
+  under the bell, with what they are about, why they came (translated) and how long ago; a tap on a pull request opens
+  it on the phone. Their titles reach the phone only while a widget has the option on; without it the phone still gets
+  the count only. In a short widget the pull request lists keep their rows and the notifications are left out (#1173,
+  #1181, [ibrahimiskandar](https://github.com/ibrahimiskandar)).
+- The "Session finished" message can stay longer: **How long the finished message stays** in Settings › Display,
+  3 seconds (the default), 5, 10, 20 or 30, or **Until tapped**, which keeps it until a tap or the next message. Only
+  the finished message follows it; "needs input" and notifications keep their own timing (#1164, request by
+  [AustrussApps](https://github.com/AustrussApps)).
+- Live Codex quota works again with Codex CLI 0.150 and later, which refuse parameters on `account/rateLimits/read`:
+  the agent asks once more without them when the CLI answers "invalid request" or "invalid params" (#1154, #1155,
+  [vaibhavsant18](https://github.com/vaibhavsant18), report by [juanma-h](https://github.com/juanma-h)).
+- The tray icon and the macOS menu bar no longer say "waiting for phone" while the phone is connected over Wi-Fi only:
+  they count a phone streaming over Wi-Fi or Tailscale as connected, like the settings page, and the tray menu says
+  "Phone connected (Wi-Fi)" (#1161, report by [RickdoMasco](https://github.com/RickdoMasco)).
+- Swiping past the first or last page on an older Android WebView (Android 10 on MIUI 12, for one) no longer stops with
+  "Cannot read property 'then' of undefined" and leaves the panel blank: the wrap animation no longer needs
+  `Animation.finished`, which WebViews before Chrome 84 don't have (#1151, report by
+  [hehua908790540](https://github.com/hehua908790540)).
+- AI sessions widget: a **Layout** option, Grid (as before) or List, one session per row with room for the whole title
+  (#1147, request by [Mabuti](https://github.com/Mabuti)).
+- Notifications can chime: a **Sound when a notification arrives** option (off by default) next to the finish and
+  approval sounds, with the same chime and volume, plus `sound` in `POST /api/notify` and a **Sound** box on `notify`
+  rules for single notifications. Quiet on the night screen and while the panel is paused; notifications that arrive
+  together chime once (#1126, #1145, [Varucard](https://github.com/Varucard)).
+- AI sessions: a WorkBuddy chat's own step checklist on its row (Settings › General › WorkBuddy › step list: Off, the
+  default, Compact with a bar of each step's state, or Full with every step listed). Step names go to the phone only
+  with **Show step and file names** on; at most 50 steps are sent (#1140, #1144, [elong365](https://github.com/elong365)).
+- Discord voice channels: every server is read, 20 at a time, instead of only the first 60; a server's channel list
+  is read again when it is a minute old, and servers that keep failing take turns with the rest (#1162, #1168,
+  [HighWolf](https://github.com/HighWolf)).
+- Traditional Chinese: 58 strings fixed, with Simplified leftovers, wording and garbled sentences corrected (#1159,
+  #1170, [avery-404](https://github.com/avery-404)).
+- Vietnamese: translation errors corrected and the missing strings added (#1157, #1169,
+  [dung997tb](https://github.com/dung997tb)).
+
 ## 0.10.9 — 2026-12-03
 
 - **GitHub stars** widget (AI & code): the star counts of up to 8 public repositories you list in its options, with
   the change today and over the last 7 days. The agent asks `api.github.com` only while the widget is on an enabled
-  page, each repository at most every 20 minutes, and waits for GitHub's reset when the hourly limit runs out; a
+  page, each repository every 20 minutes; after a network or server error it tries again after one minute, then
+  backs off (2, 4, 8, 16 minutes) to 20 minutes. It waits for GitHub's reset when the hourly limit runs out; a
   private, mistyped or missing repository shows as not found. One count per day is kept on the computer for the
   changes (#1133).
 - Simplified Chinese: standard hardware terms in the GPU cards and charts (功耗, 显存, 共享内存), the moon phases, and

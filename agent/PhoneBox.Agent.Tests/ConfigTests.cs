@@ -366,6 +366,41 @@ public class ConfigTests
         finally { File.Delete(path); }
     }
 
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData("null", false)]
+    [InlineData("1", false)]
+    [InlineData("\"true\"", false)]
+    public void NotificationSoundsAreOffUntilTurnedOn(string value, bool on)
+    {
+        Assert.False(Load("{}").Display.NotifySound);
+        Assert.Equal(on, Load($$"""{ "display": { "notifySound": {{value}} } }""").Display.NotifySound);
+        var rules = Load($$"""{ "rules": [ { "when": "always", "then": "notify" }, { "when": "always", "then": "notify", "sound": {{value}} } ] }""").Rules;
+        Assert.Equal([false, on], rules.Select(r => r.Sound));
+    }
+
+    // #1164: how long the finished-session message stays; 0 keeps it until it is tapped
+    [Theory]
+    [InlineData("10", 10)]
+    [InlineData("0", 0)]
+    [InlineData("1", 3)]
+    [InlineData("-5", 3)]
+    [InlineData("300", 30)]
+    [InlineData("7", 10)]
+    [InlineData("4.4", 5)]
+    [InlineData("3.25", 5)]
+    [InlineData("0.25", 3)]
+    [InlineData("-0.25", 3)]
+    [InlineData("null", 3)]
+    [InlineData("\"ten\"", 3)]
+    [InlineData("true", 3)]
+    public void FinishToastTimeIsClampedAndZeroMeansUntilTapped(string value, int expected)
+    {
+        Assert.Equal(3, Load("{}").Display.FinishToastSec);
+        Assert.Equal(expected, Load($$"""{ "display": { "finishToastSec": {{value}} } }""").Display.FinishToastSec);
+    }
+
     [Fact]
     public void TemplatesExpandIntoWidgets()
     {
@@ -1088,6 +1123,38 @@ public class Hour12ConfigTests
         {
             File.Delete(path);
             File.Delete(path + ".bak");
+        }
+    }
+}
+
+public class ControlsSideConfigTests
+{
+    [Theory]
+    [InlineData("{}", "none")]
+    [InlineData("""{"display":{"controlsSide":"left"}}""", "left")]
+    [InlineData("""{"display":{"controlsTop":true,"controlsSide":"right"}}""", "right")]
+    [InlineData("""{"display":{"controlsSide":"top"}}""", "none")]
+    [InlineData("""{"display":{"controlsSide":null}}""", "none")]
+    [InlineData("""{"display":{"controlsSide":0}}""", "none")]
+    [InlineData("""{"display":{"controlsSide":true}}""", "none")]
+    [InlineData("""{"display":{"controlsSide":{"side":"left"}}}""", "none")]
+    [InlineData("""{"display":{"controlsSide":["left"]}}""", "none")]
+    [InlineData("""{"display":{"controlsTop":true,"controlsSide":0}}""", "none")]
+    public void ASideThePanelDoesNotKnowIsSavedAsNone(string inputJson, string side)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"phonebox-controls-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, "{}");
+            var store = new ConfigStore(path);
+            Assert.Null(store.Save(inputJson));
+            Assert.Equal(side, store.Get().Display.ControlsSide);
+            // a value the panel does not know must not stop the rest of the file from loading
+            Assert.Equal(inputJson.Contains("\"controlsTop\":true"), store.Get().Display.ControlsTop);
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 }

@@ -687,7 +687,10 @@ body.offline .w-media.phone-song .offline-msg { display: none; }
 .wb-light[data-light="amber"] { background: #f59e0b; }
 .wb-light[data-light="red"] { background: var(--err); }
 .w-sum { font-size: 11.5px; color: var(--muted); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.s-list { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); grid-auto-rows: 44px; gap: 6px 8px; overflow-y: auto; align-content: start; }
+.s-list { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); grid-auto-rows: minmax(44px, auto); gap: 6px 8px; overflow-y: auto; align-content: start; }
+/* the List layout (#1147): one session per row across the widget, the title on up to two lines, then an ellipsis */
+.s-list.s-rows { grid-template-columns: 1fr; }
+.s-list.s-rows .sess .nm { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .sess { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 10px; background: rgba(255, 255, 255, .035); border: 1px solid transparent; min-width: 0; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
 .sess:focus-visible { outline: 2px solid var(--accent); }
 .sess .st { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: var(--dim); }
@@ -711,6 +714,22 @@ html.beat-3 .sess.busy .st, html.beat-4 .sess.shell .st, html.beat-2 .sess.waiti
 .sess-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sess .nm { min-width: 0; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-meta { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The row's own step rendering (workBuddy.progressDetail): compact is one segment bar, full is the
+   checklist itself. Both live inside sess-main so they wrap with it, and the grid row grows only
+   when a switch actually puts steps there — a row with no list stays 44px. Colours reuse the dot's
+   own palette: the finished step is the completed dot's green, the running one the busy amber, the
+   pending one the unknown grey, so the bar reads as the same language the row's dot already speaks. */
+.sess-steps { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.sess-steps-bar { flex-direction: row; gap: 2px; height: 3px; margin: 2px 0 1px; }
+.sess-steps-bar .step-seg { flex: 1; border-radius: 1.5px; background: #9ca3af; opacity: .45; }
+.sess-steps-bar .step-seg.completed { background: #22c55e; opacity: 1; }
+.sess-steps-bar .step-seg.in_progress { background: #f59e0b; opacity: 1; }
+.sess-steps-list { margin-top: 2px; }
+.sess-step { display: flex; align-items: baseline; gap: 5px; min-width: 0; font-size: 10px; line-height: 1.5; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sess-step-mark { flex: 0 0 auto; font-size: 10px; }
+.sess-step.completed { color: #86efac; }
+.sess-step.in_progress { color: #fcd34d; font-weight: 600; }
+.sess-step.in_progress .sess-step-mark { animation: none; }
 .sess .ds { font-size: 11px; color: var(--muted); white-space: nowrap; text-align: right; }
 .sess.waiting .ds { color: #fca5a5; }
 .sess.busy .ds { color: #fcd34d; }
@@ -780,6 +799,7 @@ html.beat-3 .sess.busy .st, html.beat-4 .sess.shell .st, html.beat-2 .sess.waiti
 .gh-pr .rp { color: var(--muted); white-space: nowrap; flex: 0 0 auto; max-width: 42%; overflow: hidden; text-overflow: ellipsis; }
 .gh-pr .tt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gh-pr .rv { font-size: 10px; padding: 1px 5px; border-radius: 5px; flex: 0 0 auto; }
+.gh-pr .gh-ago { color: var(--muted); font-size: 10px; white-space: nowrap; flex: 0 0 auto; }
 .gh-pr .rv.APPROVED { background: rgba(74, 222, 128, .15); color: #86efac; }
 .gh-pr .rv.CHANGES_REQUESTED { background: rgba(248, 113, 113, .15); color: #fca5a5; }
 .gh-pr.draft .tt { color: var(--muted); font-style: italic; }
@@ -1226,6 +1246,19 @@ html.beat-4 .obs-pill.on .obs-led { box-shadow: 0 0 34px rgba(239, 68, 68, .9); 
 .obs-pill.busy, .obs-sc.busy { opacity: .55; }
 .obs-scene { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); }
 .obs-scene b { color: var(--text); font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* WorkBuddy step list in session details panel */
+.session-section { margin: 12px 0 4px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.session-steps { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 4px 0; }
+.step-row { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px; }
+.step-row .step-mark { width: 16px; text-align: center; font-size: 13px; flex-shrink: 0; }
+.step-row .step-subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-completed { color: var(--text); }
+.step-completed .step-mark { color: #4ade80; }
+.step-in_progress { color: var(--text); font-weight: 600; }
+.step-in_progress .step-mark { color: #facc15; }
+.step-pending { color: var(--dim); }
+.step-pending .step-mark { color: var(--dim); }
 .obs-mic { margin-inline-start: auto; font-size: 18px; }
 .obs-mic.muted { opacity: .6; }
 .obs-scenes { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); grid-auto-rows: minmax(38px, 1fr); gap: 6px; overflow: hidden; }
@@ -2285,6 +2318,45 @@ body.controls-top .page { padding-top: 17px; padding-bottom: 10px; }
 /* the header stays first; the buttons come right after it, above the request */
 body.controls-top .ap-head { order: -2; }
 body.controls-top .ap-foot { order: -1; margin-bottom: 4px; }
+/* Settings › Display › controls on a side (#1116): the same controls stacked down the left or right edge */
+#dots.dots-vertical {
+  flex-direction: column; top: 50%; bottom: auto; transform: translateY(-50%); padding: 4px 0;
+  left: env(safe-area-inset-left); right: auto; max-width: none; max-height: calc(100vh - 8px);
+}
+body.controls-right #dots.dots-vertical { left: auto; right: env(safe-area-inset-right); }
+/* 24 px each while they fit; on a short screen the dots share what the two buttons leave, so nothing is cut off */
+#dots.dots-vertical .dot { width: 24px; height: 24px; flex: 0 1 24px; min-height: 0; }
+#dots.dots-vertical .page-all, #dots.dots-vertical .page-pause { flex: none; }
+#dots.dots-vertical i.on { width: 6px; height: 16px; max-height: 80%; }
+#dots.dots-vertical i { transition: height .25s, background .25s, transform .15s; }
+#dots.dots-vertical .page-all { margin: 4px 0 2px; }
+#dots.dots-vertical .page-pause { margin: 0; }
+#dots.dots-vertical .page-pause::before { top: 0; right: -2px; bottom: -4px; left: -2px; }
+/* the space the dots need moves from the bottom to that side (a docked page bar has its own strip) */
+body.controls-left:not(.pagebar-docked):not(.dots-hidden) .page { padding-left: max(26px, calc(env(safe-area-inset-left) + 26px)); padding-bottom: 10px; }
+body.controls-right:not(.pagebar-docked):not(.dots-hidden) .page { padding-right: max(26px, calc(env(safe-area-inset-right) + 26px)); padding-bottom: 10px; }
+/* the prompt's buttons get a column of their own beside the request */
+body.controls-left .ap-card, body.controls-right .ap-card { --ap-col: clamp(88px, 24vw, 160px); position: relative; }
+body.controls-left .ap-card { padding-left: calc(var(--ap-col) + 30px); }
+body.controls-right .ap-card { padding-right: calc(var(--ap-col) + 30px); }
+body.controls-left .ap-foot, body.controls-right .ap-foot {
+  position: absolute; top: 14px; bottom: 14px; left: 18px; width: var(--ap-col);
+  flex-direction: column; justify-content: center; align-items: stretch;
+}
+body.controls-right .ap-foot { left: auto; right: 18px; }
+body.controls-left .ap-foot .ap-time, body.controls-right .ap-foot .ap-time { flex: none; text-align: center; }
+body.controls-left .ap-foot .ap-btn, body.controls-right .ap-foot .ap-btn,
+body.controls-left #approval.with-always .ap-btn, body.controls-right #approval.with-always .ap-btn {
+  flex: none; min-width: 0; padding: 14px 6px; overflow-wrap: anywhere;
+}
+/* too short for a column of up to three buttons: the prompt keeps its usual row along the bottom */
+@media (max-height: 300px) {
+  body.controls-left .ap-card, body.controls-right .ap-card { padding: 14px 18px; }
+  body.controls-left .ap-foot, body.controls-right .ap-foot { position: static; width: auto; flex-direction: row; align-items: center; }
+  body.controls-left .ap-foot .ap-time, body.controls-right .ap-foot .ap-time { flex: 1; text-align: start; }
+  body.controls-left .ap-foot .ap-btn, body.controls-right .ap-foot .ap-btn,
+  body.controls-left #approval.with-always .ap-btn, body.controls-right #approval.with-always .ap-btn { flex: 1; padding: 14px 8px; }
+}
 
 /* Spectrum bars (widgets/spectrum.js) */
 .w-spectrum { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; position: relative; }
@@ -2584,3 +2656,13 @@ body.e-ink :is(.w-onair.on .oa-sign, .dc-mic.on) {
   border-color: var(--text);
   box-shadow: none;
 }
+
+/* Clipboard history */
+.w-clipboard { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.w-clipboard .w-head .s-label { flex: 1; }
+.w-clipboard .cb-clear { font-size: 11px; padding: 2px 8px; }
+.cb-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; flex: 1; min-height: 0; margin-top: 4px; touch-action: pan-y; }
+.cb-row { display: flex; gap: 8px; align-items: center; width: 100%; padding: 5px 7px; border: none; border-radius: 8px; background: rgba(255, 255, 255, .05); color: inherit; font: inherit; text-align: start; cursor: pointer; flex: 0 0 auto; }
+.cb-row:focus-visible { outline: 2px solid var(--accent, #4c8dff); outline-offset: 1px; }
+.cb-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.cb-row small { color: var(--muted); font-size: 10px; white-space: nowrap; }

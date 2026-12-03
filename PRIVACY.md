@@ -214,6 +214,17 @@ Last updated: 2026-11-26 (PhoneBox 0.9.30).
   clipboard event in memory (not the text) and sends it when it reconnects. **On Android 9 and older, every app on the
   phone can read the clipboard at any time**, not only the app in front: there, text you copy on the Mac is readable
   by all apps installed on the phone. Android 10 and later let only the app in front (and the keyboard) read it.
+- **Clipboard history widget** (Windows only, off by default; the widget's **Remember what is copied** option): while a
+  Clipboard history widget on an enabled page has it on, the agent looks at the clipboard's change counter about every
+  500 ms and keeps the last 10 texts copied after that (up to 20,000 characters each) in memory only. It is never
+  written to disk, `data.json` or the log. A phone whose own pages show such a widget gets the start of each text (up
+  to 300 characters), over the same USB / paired Wi-Fi link as other panel data, and the text shows on a panel other
+  people in the room may see. The agent skips copies that Windows marks as private (the clipboard history and
+  monitoring exclusion formats that password managers which support them set); a program that sets none of them,
+  including a password manager that doesn't, is **not** recognised, so its passwords show too. A tap puts a text back
+  on the computer's clipboard, and also pastes it into the window in front (Ctrl+V) only when that widget's own
+  **paste** option is on, also off by default. Turning the option off, or removing or disabling the widget or its page,
+  stops recording and clears the list; **Clear** on the widget clears it at once.
 - **The phone's own music in Now playing** (Android, off by default; **Phone bridge › Show the phone's music in Now
   playing**): while it is on, the app reads the title, artist, album, position and cover picture of the song another app
   is playing on the phone (Android's media sessions, which needs Notification access to PhoneBox) and shows it in the
@@ -307,6 +318,10 @@ switches guard them, and both start off:
   chat)*, because they are sentences somebody typed into a chat: the subject of the step a chat is on ("Generating the
   design") and the names of the files a turn touched. While that switch is off the counts still arrive — a row reads
   "3/7" and "3 files · +127 −40" — and no subject and no file name is sent.
+- **The step list** goes to the phone only when *Steps on the session row itself* is *Compact* or *Full* (it starts
+  *Off*). Then each chat's frame carries up to 50 steps, each with its state (pending, in progress, completed) and,
+  only while the names switch above is on, its subject. With it *Off* the phone gets what it gets without it: the
+  count and the running step.
 
 What each of the two folders is read for:
 
@@ -317,7 +332,7 @@ What each of the two folders is read for:
   The whole file is read into memory and parsed, so a description field is decoded along with the rest; nothing but
   each step's subject, status and update time is kept, and the parsed document is discarded, never stored or sent. The
   subject is kept, but it is only sent while the titles switch above is on. A running chat's row then shows "Generating
-  the design · 3/7" — or only "3/7" without it. Nothing is read for a chat whose process has exited, and a chat with no
+  the design · 3/7" — or only "3/7" without it. The other steps' subjects go out only as part of the step list above. Nothing is read for a chat whose process has exited, and a chat with no
   task list shows no progress line at all rather than a made-up 0/0. A step file over 256 KB is skipped unread and the
   first 200 files of a chat are the ones counted, so a folder that does not look like a task list (or is being written
   unusually large) cannot cost the card its two-second refresh. A chat's list is kept in memory between refreshes and
@@ -365,7 +380,7 @@ but only while a page shows it.
 | Synced lyrics widget | `lrclib.net` (LRCLIB, free and open, no account), off until you turn on a Synced lyrics widget's **Look up lyrics on LRCLIB** (per widget). Then asked by the agent when a song starts, only for a widget on an enabled page with the option on; the phone never contacts it. The exact lookup sends the title, artist, album and length; when it finds nothing (or the song is longer than an hour), a search sends the title and artist only. A song is asked again only once its answer has expired or was dropped from the 100. Answers are kept in memory only, never on disk: an answer is reused for 6 hours for a song that was found and 30 minutes for one that was not, at most 100 songs; an expired answer is dropped the next time any widget asks for lyrics, and all of them when the agent stops; after a failure nothing is asked for a while (1 minute, doubling up to 30, or as long as LRCLIB's Retry-After asks). Turn the option off or remove the widget to stop the requests | The title, artist, album and length of the track playing on this computer, and a `PhoneBox/<version> (+https://github.com/ersinkoc/phonebox)` user agent; nothing about you |
 | Stocks widget (phone) | `qt.gtimg.cn` (Tencent), and `proxy.finance.qq.com` for intraday charts. The agent requests data over HTTPS for the saved watchlist when a Stocks widget on an enabled page asks for it. Remove the widget to stop the requests | The watchlist codes you chose (e.g. `sh000001`); nothing about you |
 | Stock forum widget (phone) | `guba.eastmoney.com` and `gbapi.eastmoney.com` (East Money), only while an enabled page shows a Stock forum widget; the agent requests the configured code over HTTPS, caching successful answers for ten minutes and failures for five minutes. Remove the widget to stop the requests | The stock code of the forum (a 6-digit code you chose); nothing about you |
-| GitHub widget | `api.github.com`, through your own GitHub CLI (`gh`) | Whatever `gh` sends with its own sign-in; with repositories to follow set on the widget, their names |
+| GitHub widget | `api.github.com`, through your own GitHub CLI (`gh`). The phone gets your pull requests and the number of unread notifications; the notifications' titles, repositories, reasons and times only while a GitHub widget on an enabled page has **List the unread notifications** on (off by default). They come from every repository you watch, private and organisation ones included, and from security alerts and CI runs | Whatever `gh` sends with its own sign-in. With repositories to follow set on the widget, their names are sent too |
 | GitHub stars widget | `api.github.com`, each listed repository every 20 minutes, only while a GitHub stars widget on an enabled page lists it (up to 8 repositories). Remove the widget, or the repository from its list, to stop it | The repository names you list; with `gh` signed in and only when GitHub turns away an anonymous request with a server error, your GitHub CLI token, to `api.github.com` only (never for a repository that is not found, and a private one read that way is treated as not found). One star count per repository and day is kept in `github-stars.json` next to `config.json`, for 15 days |
 | Hacker News widget (phone) | `hacker-news.firebaseio.com` | Nothing but the request |
 | Exchange rates widget (phone) | `api.frankfurter.dev` | The currencies you chose |

@@ -153,7 +153,9 @@ public sealed class AgentConfig
         // one the settings page needs back to draw its own checkbox from the saved file (the settings file, the
         // timeouts and the paths all stay on this computer). ShareSessionTitles rides along for the same reason:
         // the settings page has a checkbox of its own for it, and a checkbox drawn from a stale value would lie.
-        workBuddy = new { WorkBuddy.PhoneApprovals, WorkBuddy.Sessions, WorkBuddy.OnlyWhenAway, WorkBuddy.ShowProgress, WorkBuddy.ShareSessionTitles },
+        // ProgressDetail rides too: the row's own step rendering is the phone's choice to draw, but the phone can
+        // only draw what it is told (an older agent that sends no field reads as off on the phone).
+        workBuddy = new { WorkBuddy.PhoneApprovals, WorkBuddy.Sessions, WorkBuddy.OnlyWhenAway, WorkBuddy.ShowProgress, WorkBuddy.ShareSessionTitles, ProgressDetail = WorkBuddy.ProgressDetail.ToString().ToLowerInvariant() },
         // the bridge switches: the phone's Phone bridge screen follows them (nothing here is a secret). "supported" is what the
         // panel's Phone bridge button waits for: on Windows and Linux there is no bridge, and the screen could only say so.
         bridge = new { Bridge.Clipboard, Bridge.Notifications, Bridge.CopyCodes, supported = bridgeExists ?? BridgeConfig.PlatformHasBridge },
@@ -290,11 +292,17 @@ public sealed class DisplayConfig
     public bool Vibrate { get; set; } = true;
     /// <summary>Show a message when a session finishes. The "needs input" message always shows.</summary>
     public bool FinishToast { get; set; } = true;
+    /// <summary>How long that message stays, in seconds (3-30); 0 keeps it until it is tapped (#1164).</summary>
+    [JsonConverter(typeof(FinishToastSecJsonConverter))]
+    public int FinishToastSec { get; set; } = 3;
     /// <summary>Play a chime when a session finishes.</summary>
     public bool FinishSound { get; set; }
     /// <summary>Play a chime when a permission prompt appears on the phone, at the finish sound's volume.</summary>
     [JsonConverter(typeof(OptInBoolJsonConverter))]
     public bool ApprovalSound { get; set; }
+    /// <summary>Play a chime when a notification arrives, at the finish sound's volume. A notification's own "sound" wins.</summary>
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool NotifySound { get; set; }
     /// <summary>Sound volume (% of the phone's media volume).</summary>
     public int FinishSoundVolume { get; set; } = 70;
     /// <summary>The phone's volume keys switch pages.</summary>
@@ -350,9 +358,13 @@ public sealed class DisplayConfig
     public bool PixelShift { get; set; }
     /// <summary>The page dots and the permission prompt's Allow / Deny buttons at the top, for a panel whose bottom edge is hard to reach.</summary>
     public bool ControlsTop { get; set; }
+    /// <summary>The same controls stacked down an edge instead: left or right (wins over <see cref="ControlsTop"/>), or none.</summary>
+    // a hand-edited number or object reads as "none" instead of stopping the whole file from loading
+    [JsonConverter(typeof(LenientStringJsonConverter))]
+    public string ControlsSide { get; set; } = "none";
     /// <summary>How the panel shows its pages: dots, auto (a bar with each page's icon and name while the dots are used), bar (always, with its own strip of the screen) or hidden (no dots: swipe, and hold an empty spot for all pages).</summary>
     public string PageBar { get; set; } = "dots";
-    /// <summary>Where the page bar goes: bottom (the top with <see cref="ControlsTop"/>), left or right.</summary>
+    /// <summary>Where the page bar goes: bottom (the top with <see cref="ControlsTop"/>, the edge of <see cref="ControlsSide"/>), left or right.</summary>
     public string PageBarSide { get; set; } = "bottom";
     /// <summary>OLED burn-in protection: dim the panel after this many minutes without a touch; 0 = never.</summary>
     public int IdleDimMin { get; set; }
@@ -552,10 +564,29 @@ public sealed class WorkBuddyConfig
     // same reason as ShowProgress: a hand-edited 0 is off, not a document the whole config fails on
     [JsonConverter(typeof(OptInBoolJsonConverter))]
     public bool ShareSessionTitles { get; set; }
+    /// <summary>How much of a chat's step list the session row itself carries: "off" keeps the
+    /// steps to the details panel (the row shows only the count and the running step), "compact"
+    /// adds a per-step segment bar to the row, "full" expands every step's name and status under
+    /// the row. It rides on showProgress and shareSessionTitles: the row draws nothing the two
+    /// switches do not already share, so this only shapes where it lands. Off by default, like
+    /// everything here.</summary>
+    // a hand-edited "progressDetail": 3 or "" reads as off rather than fail the whole file,
+    // the same way a hand-edited 0 above does
+    [JsonConverter(typeof(OptInEnumJsonConverter<WorkBuddyProgressDetail>))]
+    public WorkBuddyProgressDetail ProgressDetail { get; set; } = WorkBuddyProgressDetail.Off;
     /// <summary>How long the phone may answer before WorkBuddy asks in its own UI.</summary>
     public int TimeoutSec { get; set; } = 90;
     /// <summary>Only use the phone when the PC has been idle for a minute.</summary>
     public bool OnlyWhenAway { get; set; }
+}
+
+/// <summary>How far a session row itself draws a chat's step list: not at all (the details panel
+/// keeps it), a segment bar with the running step, or every step expanded under the row.</summary>
+public enum WorkBuddyProgressDetail
+{
+    Off = 0,
+    Compact = 1,
+    Full = 2,
 }
 
 public sealed class OpenCodeConfig
@@ -748,6 +779,9 @@ public sealed class RuleConfig
     /// <summary>"open-app" action: the app's id (as the All apps widget lists it) and the screen it goes to (null = as it is).</summary>
     public string? App { get; set; }
     public int? Screen { get; set; }
+    /// <summary>Notify action: chime even when <see cref="DisplayConfig.NotifySound"/> is off; false follows that option.</summary>
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool Sound { get; set; }
 
     public static readonly string[] Triggers = ["session-waiting", "session-busy", "media-playing", "process-running", "app-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event", "calendar-soon",
         "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "idle", "time", "push", "quota-above", "review-requested", "ci-failed", "battery-low", "ping-high", "always",
@@ -1159,6 +1193,7 @@ public sealed partial class ConfigStore(string path)
         c.Display.WeekStart = c.Display.WeekStart is "auto" or "sunday" ? c.Display.WeekStart : "monday";
         c.Display.PageBar = c.Display.PageBar is "dots" or "auto" or "bar" or "hidden" ? c.Display.PageBar : "dots";
         c.Display.PageBarSide = c.Display.PageBarSide is "bottom" or "left" or "right" ? c.Display.PageBarSide : "bottom";
+        c.Display.ControlsSide = c.Display.ControlsSide is "left" or "right" ? c.Display.ControlsSide : "none";
         c.Display.IdleReturnSec = Math.Clamp(c.Display.IdleReturnSec, 0, 3600);
         c.Display.IdleDimMin = Math.Clamp(c.Display.IdleDimMin, 0, 1440);
         c.Display.Wallpaper ??= new();
@@ -1174,6 +1209,7 @@ public sealed partial class ConfigStore(string path)
         c.Display.MinDwellSec = Math.Clamp(c.Display.MinDwellSec, 0, 600);
         c.Display.HoldMaxMin = Math.Clamp(c.Display.HoldMaxMin, 0, 1440);
         c.Display.RotationSec = Math.Clamp(c.Display.RotationSec, 5, 3600);
+        c.Display.FinishToastSec = FinishToastSecJsonConverter.Snap(c.Display.FinishToastSec);
         c.Display.FinishSoundVolume = Math.Clamp(c.Display.FinishSoundVolume, 10, 100);
         c.Display.Standby = c.Display.Standby?.Trim().ToLowerInvariant() switch { "power" => "power", "data" => "data", _ => "off" };
         c.Display.StandbyGraceSec = Math.Clamp(c.Display.StandbyGraceSec, 3, 600);
@@ -1656,6 +1692,32 @@ public sealed partial class ConfigStore(string path)
 }
 
 /// <summary>
+/// How long the finished-session message stays (#1164). A hand-edited value that is not a number (null, a string)
+/// must not make the whole settings file unreadable, so it reads as the default; a number is snapped up to the next
+/// choice Settings offers, so the select never shows blank.
+/// </summary>
+internal sealed class FinishToastSecJsonConverter : JsonConverter<int>
+{
+    internal const int Default = 3;
+    internal static readonly int[] Choices = [3, 5, 10, 20, 30];
+
+    public override bool HandleNull => true;
+
+    /// <summary>0 stays 0 (until tapped); anything else becomes the smallest choice at or above it, at most 30.</summary>
+    internal static int Snap(double value) => value == 0 ? 0 : Choices.FirstOrDefault(c => c >= value, Choices[^1]);
+
+    public override int Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out var d) && double.IsFinite(d))
+            return Snap(d);
+        reader.Skip();
+        return Default;
+    }
+
+    public override void Write(Utf8JsonWriter writer, int value, JsonSerializerOptions options) => writer.WriteNumberValue(value);
+}
+
+/// <summary>
 /// The llama-swap server (the local LLM router): where it listens and how often it is polled. Nothing runs and
 /// nothing is polled while the address is empty.
 /// </summary>
@@ -1862,6 +1924,34 @@ internal sealed class OptInBoolJsonConverter : JsonConverter<bool>
 
     public override void Write(Utf8JsonWriter writer, bool value, JsonSerializerOptions options) =>
         writer.WriteBooleanValue(value);
+}
+
+/// <summary>Reads an enum from a string ("compact") or a number, and falls back to the default
+/// (Off) for anything else — a hand-edited value must not fail the whole file, the same way a
+/// hand-edited 0 cannot turn OptInBool on. Writes the lower-case string name.</summary>
+internal sealed class OptInEnumJsonConverter<T> : JsonConverter<T> where T : struct, Enum
+{
+    private readonly T _default = default;
+
+    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            var name = reader.GetString();
+            // TryParse also answers "3" with the raw value 3 (Parse accepts undefined numeric
+            // strings), so a successful parse is only final when the value is defined at all
+            if (name is not null && Enum.TryParse<T>(name, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)) return parsed;
+            reader.Skip();
+            return _default;
+        }
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var n) && Enum.IsDefined(typeof(T), n))
+            return (T)Enum.ToObject(typeof(T), n);
+        reader.Skip();
+        return _default;
+    }
+
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString().ToLowerInvariant());
 }
 
 /// <summary>Keep optional layout flags out of legacy layouts unless they are explicitly enabled.</summary>

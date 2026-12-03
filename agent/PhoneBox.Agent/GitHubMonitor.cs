@@ -6,9 +6,18 @@ namespace PhoneBox.Agent;
 
 public sealed record GhPr(string Repo, int Number, string Title, string? Author, bool Draft, string? Review, string? Ci, long Updated);
 
+/// <summary>An unread GitHub notification: what it is about (PullRequest, Issue, Release, ...), why it came and when.</summary>
+public sealed record GhNote(string Repo, string Title, string Type, string? Reason, int Number, long Updated);
+
 public sealed record GhSnapshot(string? User, int Notifications, IReadOnlyList<GhPr> ReviewRequests, IReadOnlyList<GhPr> MyPrs,
     long? UpdatedAt, string? Error)
 {
+    /// <summary>
+    /// The newest unread notifications themselves (the bell shows how many there are). Empty unless a GitHub widget on an
+    /// enabled page has "List the unread notifications" on (off by default): the titles can come from private repositories.
+    /// </summary>
+    public IReadOnlyList<GhNote> NotificationItems { get; init; } = [];
+
     /// <summary>The latest release of each repository a GitHub widget follows.</summary>
     public IReadOnlyList<GhRelease> Releases { get; init; } = [];
 }
@@ -16,7 +25,7 @@ public sealed record GhSnapshot(string? User, int Notifications, IReadOnlyList<G
 public sealed record GhRelease(string Repo, string Tag, long Published);
 
 /// <summary>Collects a pull request and notification summary through the GitHub CLI (gh) every 3 minutes.</summary>
-public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? cfg = null, PushStore? push = null) : BackgroundService
+public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? config = null, PushStore? push = null) : BackgroundService
 {
     private const string Query = """
         query {
@@ -39,14 +48,21 @@ public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? cfg =
         """;
 
     private volatile GhSnapshot? _snap;
-    public GhSnapshot? Snapshot() => _snap;
+    /// <summary>The last summary; without the notification titles while no widget asks for them.</summary>
+    public GhSnapshot? Snapshot() => _snap is { NotificationItems.Count: > 0 } s && !NotesWanted ? s with { NotificationItems = [] } : _snap;
+
+    /// <summary>Whether a GitHub widget on an enabled page lists the unread notifications (its "notifications" option).</summary>
+    internal bool NotesWanted => NotesWantedBy(config?.Get());
+
+    internal static bool NotesWantedBy(AgentConfig? c) =>
+        c?.Widgets(enabledPagesOnly: true).Any(w => w.Type == "github" && w.Bool("notifications") == true) == true;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         await Task.Delay(3000, ct);
         while (!ct.IsCancellationRequested)
         {
-            try { _snap = await Fetch(ct) with { Releases = _snap?.Releases ?? [] }; }
+            try { _snap = await Fetch(NotesWanted, ct) with { Releases = _snap?.Releases ?? [] }; }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
@@ -71,7 +87,7 @@ public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? cfg =
         .ToList();
 
     /// <summary>The repositories of the GitHub widgets; with <paramref name="notifyOnly"/>, of those that announce releases.</summary>
-    private List<string> Followed(bool notifyOnly = false) => cfg is null ? [] : Followed(cfg.Get(), notifyOnly);
+    private List<string> Followed(bool notifyOnly = false) => config is null ? [] : Followed(config.Get(), notifyOnly);
 
     internal static List<string> Followed(AgentConfig config, bool notifyOnly) => ParseRepos(config.Widgets(enabledPagesOnly: true)
         .Where(w => w.Type == "github" && (!notifyOnly || w.Bool("notify") != false))
@@ -116,8 +132,8 @@ public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? cfg =
         }
         var snap = _snap ?? new GhSnapshot(null, 0, [], [], null, null);
         _snap = snap with { Releases = found };
-        if (cfg is null || found.Count == 0) return;
-        var file = System.IO.Path.Combine(cfg.DataDir, "github-releases.json");
+        if (config is null || found.Count == 0) return;
+        var file = System.IO.Path.Combine(config.DataDir, "github-releases.json");
         Dictionary<string, string> told = [];
         try { told = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file)) ?? []; } catch { }
         var news = News(told, found);
@@ -127,7 +143,7 @@ public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? cfg =
             push?.Emit("notify", JsonSerializer.SerializeToElement(new { title = "GitHub", text = $"{r.Repo} {r.Tag}", level = "info", wake = false }));
     }
 
-    private static async Task<GhSnapshot> Fetch(CancellationToken ct)
+    private static async Task<GhSnapshot> Fetch(bool withNotes, CancellationToken ct)
     {
         using var doc = JsonDocument.Parse(await Gh(["api", "graphql", "-f", "query=" + Query], ct));
         var data = doc.RootElement.GetProperty("data");
@@ -148,15 +164,37 @@ public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? cfg =
             .ToList();
 
         var notifications = 0;
+        IReadOnlyList<GhNote> notes = [];
         try
         {
             using var nd = JsonDocument.Parse(await Gh(["api", "notifications?per_page=50"], ct));
             notifications = nd.RootElement.GetArrayLength();
+            if (withNotes) notes = ParseNotifications(nd.RootElement, 12); // only the count otherwise
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { }
 
-        return new GhSnapshot(Str(viewer, "login"), notifications, reviews, mine, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), null);
+        return new GhSnapshot(Str(viewer, "login"), notifications, reviews, mine, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), null)
+            { NotificationItems = notes };
+    }
+
+    /// <summary>The REST notifications list (newest first) as widget rows; the number comes from the subject's API url.</summary>
+    internal static List<GhNote> ParseNotifications(JsonElement list, int max)
+    {
+        var notes = new List<GhNote>();
+        if (list.ValueKind != JsonValueKind.Array) return notes;
+        foreach (var n in list.EnumerateArray())
+        {
+            if (notes.Count >= max) break;
+            if (!n.TryGetProperty("subject", out var s) || s.ValueKind != JsonValueKind.Object) continue;
+            var repo = n.TryGetProperty("repository", out var r) && r.ValueKind == JsonValueKind.Object ? Str(r, "full_name") ?? "" : "";
+            var url = Str(s, "url") ?? "";
+            var tail = url[(url.LastIndexOf('/') + 1)..];
+            var number = (Str(s, "type") is "PullRequest" or "Issue") && int.TryParse(tail, out var num) ? num : 0;
+            notes.Add(new GhNote(repo, Str(s, "title") ?? "", Str(s, "type") ?? "", Str(n, "reason"), number,
+                DateTimeOffset.TryParse(Str(n, "updated_at"), out var u) ? u.ToUnixTimeMilliseconds() : 0));
+        }
+        return notes;
     }
 
     private static GhPr Pr(JsonElement n, string? author, string? ci, string? review) => new(
