@@ -27,7 +27,7 @@
     ['screenoff', 'Screen Off', '🌙', '#8b5cf6'], ['lock', 'Lock', '🔒', '#ef4444'], ['settings', 'Settings', '⚙️', '#94a3b8'],
   ].map(([id, label, icon, color]) => ({ id, label, icon, color, cmd: id === 'mute' ? 'builtin:mute' : 'demo', args: null, toggle: false }));
   const PAGES = ['home', 'dashboard', 'ai', 'work', 'system', 'procs', 'deck', 'music', 'status', 'ambient', 'world', 'daily', 'markets', 'feeds', 'focus', 'calm', 'clock', 'automation', 'planner', 'nightstand', 'weekend', 'focuswork',
-    'codexbar', 'devops', 'audio-deck', 'stream-deck', 'meeting-deck', 'development-deck', 'music-deck', 'system-deck'];
+    'codexbar', 'devops', 'audio-deck', 'stream-deck', 'meeting-deck', 'development-deck', 'music-deck', 'system-deck', 'desktop'];
 
   let catalog = null;
   async function loadCatalog() {
@@ -189,7 +189,8 @@
       // like AgentConfig.ToPublic: the WorkBuddy switches as booleans, so the phone can follow them (the paths and
       // timeouts stay with the agent). showProgress is the switch the sessions widget's light sits behind.
       ...(c.workBuddy ? { workBuddy: { phoneApprovals: !!c.workBuddy.phoneApprovals, sessions: !!c.workBuddy.sessions,
-        onlyWhenAway: !!c.workBuddy.onlyWhenAway, showProgress: !!c.workBuddy.showProgress } } : {}),
+        onlyWhenAway: !!c.workBuddy.onlyWhenAway, showProgress: !!c.workBuddy.showProgress,
+        alwaysCountdownSec: c.workBuddy.alwaysCountdownSec ?? 10 } } : {}),
       // like the agent: the Home Assistant address (never the token), only while a page has a Home Assistant dashboard widget
       homeAssistant: (c.pages || []).some((p) => (p.widgets || []).some((w) => w.type === 'hadash' || (w.type === 'stack' && (w.options?.widgets || []).some((x) => x.type === 'hadash')))) ? // like the agent: also a Smart Stack card
         { url: c.homeAssistant?.url ?? null, alternatives: c.homeAssistant?.alternatives ?? [] } : null, // alternatives: what the agent finds for a .local name
@@ -230,9 +231,18 @@
     { tool: 'Fetch a web page', detail: 'https://docs.github.com/en/rest/pulls', description: '', project: 'blog-engine' },
     { tool: 'Write a file', detail: 'src/config/quota.json\n\n{ "weeklyCap": 10_000 }', description: 'Rewrite the quota config', project: 'docs-site', highRisk: true },
     { tool: 'Use context7 › resolve-library-id', detail: 'library: react-router', description: 'Look up the library id', project: 'blog-engine', highRisk: true },
+    // WorkBuddy's card for a read-only tool: Always allow (remembered for the workspace + tool on the agent) only while
+    // Settings › General › WorkBuddy › Allow always is on, see wbAlways below
+    { tool: 'Read a file', detail: 'src/config/quota.json', description: '', project: 'phonebox-dev', cwd: '/Users/me/work/phonebox-dev', source: 'WorkBuddy', always: true },
   ];
+  // like ClaudeHook.DecideAsync: a WorkBuddy card offers Always allow only with the switch on, and never for a question
+  // or a high-risk request; every other source keeps what the sample says (OpenCode's own cards)
+  const wbAlways = (s) => /workbuddy/i.test(s.source || '')
+    ? { always: s.always === true && store.get('pb-demo-config', null)?.workBuddy?.alwaysAllow === true && !s.highRisk && s.kind !== 'question' }
+    : {};
   function ask(sample, broadcast = true) {
-    const s = sample || SAMPLE_PROMPTS[Math.floor(Math.random() * SAMPLE_PROMPTS.length)];
+    const pick = sample || SAMPLE_PROMPTS[Math.floor(Math.random() * SAMPLE_PROMPTS.length)];
+    const s = { ...pick, ...wbAlways(pick) };
     const a = { id: Math.random().toString(16).slice(2, 10), source: 'Claude Code', session: 'demo', createdAt: now(), expiresAt: now() + 90e3, ...s };
     approvals.push(a);
     if (broadcast) bc.postMessage({ type: 'ask', sample: s, id: a.id });
@@ -463,8 +473,15 @@
           { repo: 'acme/web', title: 'Dark mode for the dashboard', type: 'PullRequest', reason: 'review_requested', number: 1288, updated: n - 4 * 60e3 },
           { repo: 'acme/api', title: 'Deploy failed on main', type: 'CheckSuite', reason: 'ci_activity', number: 0, updated: n - 20 * 60e3 },
           { repo: 'acme/cli', title: 'Crash when the config file is empty', type: 'Issue', reason: 'mention', number: 61, updated: n - 3 * 3600e3 }] },
-      // the same hook state and approval switch the settings page's demo shows (/api/workbuddy/hook, the defaults)
-      workbuddy: { installed: false, approvals: false, sessions: true },
+      // the same hook state and approval switch the settings page's demo shows (/api/workbuddy/hook, the defaults),
+      // plus the usage aggregates the details panel draws (showUsage on: today, this month, the busiest models)
+      workbuddy: { installed: false, approvals: false, sessions: true, usage: {
+        today: { calls: 876, tokens: 100371128, credit: 2.5 },
+        month: { calls: 12854, tokens: 1204823119, credit: 28.4 },
+        models: [
+          { name: 'glm-5.3-flash', calls: 22793, tokens: 3555574468, credit: 1.67 },
+          { name: 'claude-sonnet-4-5', calls: 6102, tokens: 402118773, credit: 12.4 },
+          { name: 'gpt-5.2-codex', calls: 3811, tokens: 187330412, credit: 9.9 }] } },
     };
   }
 
@@ -492,7 +509,8 @@
     Array.from({ length: 13 }, (_, i) => `<line x1="150" y1="170" x2="${-300 + i * 75}" y2="300"/>`).join('') + '</g></svg>');
 
   // ---- router
-  const DEMO_PHOTOS = [['ph1', '#f97316', '#7c3aed'], ['ph2', '#0ea5e9', '#22c55e'], ['ph3', '#ec4899', '#facc15'], ['ph4', '#14b8a6', '#1e3a8a']];
+  // id, two colours, and the file name the caption shows (like the agent: no folder, no extension)
+  const DEMO_PHOTOS = [['ph1', '#f97316', '#7c3aed', 'IMG_2041'], ['ph2', '#0ea5e9', '#22c55e', 'Harbour walk 2024-06-14'], ['ph3', '#ec4899', '#facc15', 'DSC_0187'], ['ph4', '#14b8a6', '#1e3a8a', 'Lake at dusk']];
   // headlines as the agent sends them: no links, the phone opens one by its id
   const DEMO_FEEDS = () => [
     ['f1', 'A tiny e-ink weather station that runs for a year on one charge', 'Hackaday', 18],
@@ -1127,6 +1145,12 @@
     ] });
     // photo frame: like the agent, ids from an enabled page's widget, then one image by id (generated pictures here)
     if (path === '/api/photos') { const c = await config(); return json(photosOn(c) ? { ids: DEMO_PHOTOS.map((p) => p[0]), error: null, scanning: false } : { ids: [], error: 'Add a Photo frame widget to a page to show photos', scanning: false }); }
+    // a photo's caption: like PhotoFrame.NameOf, only for the asking widget with "Show the file name" on
+    if (path.startsWith('/api/photos/') && path.endsWith('/name')) {
+      const c = await config();
+      const p = DEMO_PHOTOS.find((x) => x[0] === decodeURIComponent(path.slice(12, -5)));
+      return json({ name: p && panelWidget(c, q.get('widget'), 'photos')?.options?.filename === true ? p[3] : null });
+    }
     if (path.startsWith('/api/photos/')) {
       const p = DEMO_PHOTOS.find((x) => x[0] === decodeURIComponent(path.slice(12)));
       if (!p || !photosOn(await config())) return json({ error: 'Unknown photo' }, 404);
@@ -1327,6 +1351,19 @@
       return json({ error: 'code not in watchlist' }, 404);
     }
     if (path === '/api/workbuddy/hook') return json({ installed: false, path: '~/.workbuddy/settings.json' });
+    // what WorkBuddy's Allow always remembered (WorkBuddyAlways.ForSettings), with Forget (?key=) and Forget all
+    if (path === '/api/workbuddy/always') {
+      let list = store.get('pb-demo-wb-always', null) ?? [
+        { key: '/users/me/work/phonebox-dev|Read', name: 'phonebox-dev', path: '/Users/me/work/phonebox-dev', tool: 'Read', allowedAt: now() - 3600e3 },
+        { key: '/users/me/work/blog-engine|Grep', name: 'blog-engine', path: '/Users/me/work/blog-engine', tool: 'Grep', allowedAt: now() - 86400e3 },
+      ];
+      if (method === 'DELETE') {
+        list = q.has('key') ? list.filter((e) => e.key !== q.get('key')) : [];
+        store.set('pb-demo-wb-always', list);
+        return json({});
+      }
+      return json({ entries: list });
+    }
     if (path === '/api/guba') return json({
       posts: [{ id: 'demo-1', title: 'Morning market notes', author: 'Demo user', time: '2026-01-01 09:20', reads: 36, comments: 2 }],
       updated: now(),
@@ -1387,7 +1424,11 @@
   if (!window.Android && document.currentScript.dataset.panel !== undefined)
     window.Android = { battery: () => JSON.stringify({ level: 82, plugged: true, temp: 29.5 }), transport: () => 'usb', version: () => VERSION,
       is24Hour: () => !new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12,
-      haptic() {}, buzz() {}, setBrightness() {}, setVolumeKeys() {} };
+      haptic() {}, buzz() {}, setBrightness() {}, setVolumeKeys() {},
+      // the Apps (this device) widget: made-up apps without icons (the widget shows their first letters); opening does nothing
+      phoneApps: () => JSON.stringify(['Browser', 'Calculator', 'Calendar', 'Camera', 'Clock', 'Contacts', 'Files', 'Gallery', 'Maps',
+        'Messages', 'Music', 'Notes', 'Phone', 'Recorder', 'Settings', 'Weather'].map((name) => ({ id: 'com.example.' + name.toLowerCase(), name }))),
+      launchApp: () => true };
 
   // Served by tools/demo-server.py: webhooks sent to that server with curl arrive here. Each tab applies them itself.
   if (document.currentScript.dataset.relay !== undefined && window.EventSource) {

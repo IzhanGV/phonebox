@@ -1101,7 +1101,7 @@
       's.wh.nothingPushed': 'Nothing pushed yet.',
       's.k.newShortcut': 'New shortcut',
       's.k.noShortcuts': 'No shortcuts yet. Add one with "New shortcut".',
-      's.k.macroHint': 'keys:… presses keys, text:… types, wait:300 waits (milliseconds), shortcut:id runs another shortcut. if:running:spotify … else … endif runs the steps in between only when the condition holds (running:program, muted, on:shortcut-id, push:key; ! in front turns it around). clipboard:… puts text on the clipboard, paste:… pastes text through it and puts back what was copied. {clipboard} in a text, clipboard or paste step is replaced by what is on the clipboard.',
+      's.k.macroHint': 'One step per line, run from top to bottom. A line without a prefix counts as keys:.\n\nSTEPS\nkeys:ctrl+shift+m   press a key combination\ntext:Hello   type text\npaste:Hello   paste text through the clipboard, then restore what was copied\nclipboard:Hello   put text on the clipboard\nwait:300   wait 300 milliseconds (max 10000)\npage:home   switch the phone to a page: its id, its number (1 = first), next or prev\nshortcut:id   run another shortcut\n\nCONDITIONS\nif:running:spotify   run the lines below only when Spotify is running\nelse   (optional) run the lines below when the condition is not met\nendif   end of the block; blocks can be nested\nConditions: running:program, muted, on:shortcut-id, push:key. Put ! in front to reverse one, for example if:!muted.\n\nPLACEHOLDER\n{clipboard} in a text, clipboard or paste step is replaced by what is on the clipboard.\n\nEXAMPLE: leave a meeting and send the phone back to the Home page\nkeys:ctrl+shift+h\nwait:300\npage:home',
       's.k.textHint': '{clipboard} is replaced by the text on the clipboard (the first 10,000 characters).',
       's.k.clipboardWarn': 'Typed text goes through the system\'s typing tool, so on a Mac or Linux a copied password can show in the process list while it is typed. Typing {clipboard} into a terminal runs whatever was copied there. paste: keeps its text out of Windows clipboard history and the cloud clipboard and afterwards puts back the text that was copied (a copied picture or files are not kept: the clipboard is left empty); on a Mac, Universal Clipboard may still sync it to your other devices.',
       's.k.macosPermission': 'macOS asks once to allow PhoneBoxAgent in System Settings › Privacy & Security › Accessibility.',
@@ -6031,7 +6031,7 @@
       's.wh.nothingPushed': 'Nada enviado (push) ainda.',
       's.k.newShortcut': 'Novo atalho',
       's.k.noShortcuts': 'Nenhum atalho ainda. Adicione um com "Novo atalho".',
-      's.k.macroHint': 'keys:… pressiona teclas, text:… digita, wait:300 espera (milissegundos), shortcut:id executa outro atalho. if:running:spotify … else … endif executa os passos entre eles só quando a condição vale (running:programa, muted, on:id-do-atalho, push:chave; ! na frente inverte). clipboard:… coloca texto na área de transferência, paste:… cola texto por ela e devolve o que estava copiado. {clipboard} em um passo text, clipboard ou paste é trocado pelo que está na área de transferência.',
+      's.k.macroHint': 'keys:… pressiona teclas, text:… digita, wait:300 espera (milissegundos), shortcut:id executa outro atalho. if:running:spotify … else … endif executa os passos entre eles só quando a condição vale (running:programa, muted, on:id-do-atalho, push:chave; ! na frente inverte). clipboard:… coloca texto na área de transferência, paste:… cola texto por ela e devolve o que estava copiado. {clipboard} em um passo text, clipboard ou paste é trocado pelo que está na área de transferência. page:id muda o telefone para uma página (o id, o número, next ou prev).',
       's.k.textHint': '{clipboard} é trocado pelo texto da área de transferência (os primeiros 10.000 caracteres).',
       's.k.clipboardWarn': 'O texto digitado passa pela ferramenta de digitação do sistema, então no Mac ou no Linux uma senha copiada pode aparecer na lista de processos enquanto é digitada. Digitar {clipboard} em um terminal executa o que tiver sido copiado. paste: mantém o texto fora do histórico e da área de transferência na nuvem do Windows e depois devolve o texto que estava copiado (uma imagem ou arquivos copiados não são mantidos: a área de transferência fica vazia); no Mac, a Área de Transferência Universal ainda pode sincronizá-lo com seus outros dispositivos.',
       's.k.macosPermission': 'O macOS pergunta uma vez se pode permitir o PhoneBoxAgent em Ajustes do Sistema › Privacidade e Segurança › Acessibilidade.',
@@ -9146,7 +9146,7 @@
       's.wh.nothingPushed': 'Δεν έχει σταλεί τίποτα ακόμη.',
       's.k.newShortcut': 'Νέα συντόμευση',
       's.k.noShortcuts': 'Δεν υπάρχουν συντομεύσεις ακόμη. Πρόσθεσε μία με το «Νέα συντόμευση».',
-      's.k.macroHint': 'keys:… πατά πλήκτρα, text:… πληκτρολογεί, wait:300 περιμένει (χιλιοστά του δευτερολέπτου), shortcut:id εκτελεί άλλη συντόμευση. Το if:running:spotify … else … endif εκτελεί τα ενδιάμεσα βήματα μόνο όταν ισχύει η συνθήκη (running:πρόγραμμα, muted, on:id-συντόμευσης, push:κλειδί· το ! μπροστά την αντιστρέφει). Το clipboard:… βάζει κείμενο στο πρόχειρο, το paste:… επικολλά κείμενο μέσω αυτού και επαναφέρει ό,τι είχες αντιγράψει. Το {clipboard} σε βήμα text, clipboard ή paste αντικαθίσταται από ό,τι υπάρχει στο πρόχειρο.',
+      's.k.macroHint': 'keys:… πατά πλήκτρα, text:… πληκτρολογεί, wait:300 περιμένει (χιλιοστά του δευτερολέπτου), shortcut:id εκτελεί άλλη συντόμευση. Το if:running:spotify … else … endif εκτελεί τα ενδιάμεσα βήματα μόνο όταν ισχύει η συνθήκη (running:πρόγραμμα, muted, on:id-συντόμευσης, push:κλειδί· το ! μπροστά την αντιστρέφει). Το clipboard:… βάζει κείμενο στο πρόχειρο, το paste:… επικολλά κείμενο μέσω αυτού και επαναφέρει ό,τι είχες αντιγράψει. Το {clipboard} σε βήμα text, clipboard ή paste αντικαθίσταται από ό,τι υπάρχει στο πρόχειρο. page:id αλλάζει το τηλέφωνο σε μια σελίδα (το id, τον αριθμό, next ή prev).',
       's.k.textHint': 'Το {clipboard} αντικαθίσταται από το κείμενο του προχείρου (οι πρώτοι 10.000 χαρακτήρες).',
       's.k.clipboardWarn': 'Το κείμενο που πληκτρολογείται περνά από το εργαλείο πληκτρολόγησης του συστήματος, οπότε σε Mac ή Linux ένας αντιγραμμένος κωδικός μπορεί να φανεί στη λίστα διεργασιών όσο πληκτρολογείται. Αν πληκτρολογήσεις το {clipboard} σε τερματικό, θα εκτελεστεί ό,τι είχε αντιγραφεί. Το paste: κρατά το κείμενό του εκτός ιστορικού και cloud πρόχειρου των Windows και επαναφέρει μετά το κείμενο που είχε αντιγραφεί (μια αντιγραμμένη εικόνα ή αρχεία δεν διατηρούνται: το πρόχειρο μένει άδειο)· σε Mac, το Universal Clipboard μπορεί να το συγχρονίσει στις άλλες συσκευές σου.',
       's.k.macosPermission': 'Το macOS θα σου ζητήσει μία φορά να επιτρέψεις το PhoneBoxAgent στις Ρυθμίσεις συστήματος › Απόρρητο και ασφάλεια › Προσβασιμότητα.',
@@ -10377,7 +10377,7 @@
       's.wh.nothingPushed': 'Chưa có gì được đẩy tới.',
       's.k.newShortcut': 'Shortcut mới',
       's.k.noShortcuts': 'Chưa có shortcut nào. Thêm một cái bằng "Shortcut mới".',
-      's.k.macroHint': 'keys:… nhấn phím, text:… gõ chữ, wait:300 chờ (mili giây), shortcut:id chạy một shortcut khác. if:running:spotify … else … endif chỉ chạy các bước ở giữa khi điều kiện đúng (running:program, muted, on:shortcut-id, push:key; dấu ! đứng trước sẽ đảo điều kiện). clipboard:… đưa văn bản vào clipboard, paste:… dán văn bản qua clipboard rồi trả lại nội dung đã chép. {clipboard} trong bước text, clipboard hoặc paste được thay bằng nội dung đang có trong clipboard.',
+      's.k.macroHint': 'keys:… nhấn phím, text:… gõ chữ, wait:300 chờ (mili giây), shortcut:id chạy một shortcut khác. if:running:spotify … else … endif chỉ chạy các bước ở giữa khi điều kiện đúng (running:program, muted, on:shortcut-id, push:key; dấu ! đứng trước sẽ đảo điều kiện). clipboard:… đưa văn bản vào clipboard, paste:… dán văn bản qua clipboard rồi trả lại nội dung đã chép. {clipboard} trong bước text, clipboard hoặc paste được thay bằng nội dung đang có trong clipboard. page:id chuyển điện thoại sang một trang (id, số thứ tự, next hoặc prev).',
       's.k.textHint': '{clipboard} được thay bằng văn bản trong clipboard (10.000 ký tự đầu tiên).',
       's.k.clipboardWarn': 'Văn bản được gõ đi qua công cụ gõ phím của hệ thống, nên trên Mac hoặc Linux mật khẩu đã chép có thể hiện trong danh sách tiến trình khi đang gõ. Gõ {clipboard} vào terminal sẽ chạy bất cứ thứ gì đã chép. paste: giữ văn bản ngoài lịch sử clipboard và clipboard đám mây của Windows rồi trả lại văn bản đã chép trước đó (ảnh hoặc tệp đã chép không được giữ: clipboard để trống); trên Mac, Universal Clipboard vẫn có thể đồng bộ nó sang thiết bị khác của bạn.',
       's.k.macosPermission': 'macOS sẽ hỏi một lần để cho phép PhoneBoxAgent trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Trợ năng.',
@@ -11717,6 +11717,7 @@
       'Development servers': 'Διακομιστές ανάπτυξης',
       'Device (blank = automatic)': 'Συσκευή (κενό = αυτόματα)',
       'Device labels (name = label, one per line)': 'Ετικέτες συσκευών (όνομα = ετικέτα, μία ανά γραμμή)',
+      'Devices to show (empty = all)': 'Συσκευές που θα εμφανίζονται (κενό = όλες)',
       'Device batteries': 'Μπαταρίες συσκευών',
       'Device volume': 'Ένταση συσκευής',
       'Discord controls': 'Χειριστήρια Discord',
@@ -11783,6 +11784,7 @@
       'Image': 'Εικόνα',
       'Image address (https://…)': 'Διεύθυνση εικόνας (https://…)',
       'Include cost overview card': 'Να εμφανίζεται κάρτα με σύνοψη κόστους',
+      'Show Codex\'s latest local session': 'Εμφάνιση της τελευταίας τοπικής συνεδρίας του Codex',
       'Include the panel phone': 'Να περιλαμβάνεται και το τηλέφωνο-πάνελ',
       'Indicator dots': 'Κουκκίδες θέσης',
       'Show humidity': 'Εμφάνιση υγρασίας',
@@ -12443,6 +12445,7 @@
       'Development servers': 'Máy chủ phát triển',
       'Device (blank = automatic)': 'Thiết bị (trống = tự động)',
       'Device labels (name = label, one per line)': 'Nhãn thiết bị (tên = nhãn, mỗi dòng một mục)',
+      'Devices to show (empty = all)': 'Thiết bị để hiển thị (trống = tất cả)',
       'Device batteries': 'Pin thiết bị',
       'Device volume': 'Âm lượng thiết bị',
       'Discord controls': 'Điều khiển Discord',
@@ -12509,6 +12512,7 @@
       'Image': 'Hình ảnh',
       'Image address (https://…)': 'Địa chỉ ảnh (https://…)',
       'Include cost overview card': 'Kèm thẻ tổng quan chi phí',
+      'Show Codex\'s latest local session': 'Hiện phiên chạy cục bộ gần đây nhất của Codex',
       'Include the panel phone': 'Kèm điện thoại panel',
       'Indicator dots': 'Chấm chỉ báo',
       'Show humidity': 'Hiển thị độ ẩm',
@@ -13231,6 +13235,7 @@
       'Image': 'Imagem',
       'Image address (https://…)': 'Endereço da imagem (https://…)',
       'Include cost overview card': 'Incluir cartão de visão geral de custos',
+      'Show Codex\'s latest local session': 'Mostrar a última sessão local do Codex',
       'Include the panel phone': 'Incluir o telefone do painel',
       'Indicator dots': 'Pontos indicadores',
       'Show humidity': 'Mostrar a umidade',
@@ -13730,6 +13735,7 @@
       'Claude Code / Codex / Cursor / OpenCode sessions: working, waiting, idle.': 'Sessões do Claude Code / Codex / Cursor / OpenCode: trabalhando, esperando, ociosa.',
       'Claude Code / Codex / Grok / Cursor / OpenCode / Antigravity sessions: working, waiting, idle.': 'Sessões do Claude Code / Codex / Grok / Cursor / OpenCode / Antigravity: trabalhando, esperando, ociosa.',
       'Device labels (name = label, one per line)': 'Rótulos de dispositivo (nome = rótulo, um por linha)',
+      'Devices to show (empty = all)': 'Dispositivos para exibir (vazio = todos)',
       'Cursor': 'Cursor',
       'Grok': 'Grok',
       'Play a sound when a step ends': 'Tocar um som quando uma etapa terminar',
@@ -14537,6 +14543,37 @@
   for (const [lang, showSources] of Object.entries(MEDIA_REMOTE_CATALOG)) {
     if (!CATALOG[lang]) CATALOG[lang] = {};
     Object.assign(CATALOG[lang], { 'Show media sources': showSources });
+  }
+
+  // Microphone and Output selection: every device ticked in "Devices to show" is disconnected (#1234)
+  const PICKED_DEVICES_PANEL = {
+    tr: "Seçilen cihazların hiçbiri bağlı değil",
+    de: "Keines der ausgewählten Geräte ist verbunden",
+    fr: "Aucun des appareils choisis n'est connecté",
+    es: "Ninguno de los dispositivos elegidos está conectado",
+    it: "Nessuno dei dispositivi scelti è collegato",
+    pt: "Nenhum dos dispositivos escolhidos está ligado",
+    "pt-BR": "Nenhum dos dispositivos escolhidos está conectado",
+    ro: "Niciunul dintre dispozitivele alese nu este conectat",
+    nl: "Geen van de gekozen apparaten is verbonden",
+    pl: "Żadne z wybranych urządzeń nie jest podłączone",
+    ru: "Ни одно из выбранных устройств не подключено",
+    el: "Καμία από τις επιλεγμένες συσκευές δεν είναι συνδεδεμένη",
+    vi: "Không thiết bị nào đã chọn đang được kết nối",
+    zh: "所选设备均未连接",
+    ja: "選んだデバイスはどれも接続されていません",
+    ko: "선택한 장치가 하나도 연결되어 있지 않음",
+    id: "Tidak ada perangkat pilihan yang terhubung",
+    th: "ไม่มีอุปกรณ์ที่เลือกไว้เชื่อมต่ออยู่",
+    uk: "Жоден із вибраних пристроїв не підключений",
+    hi: "चुने गए उपकरणों में से कोई भी कनेक्ट नहीं है",
+    cs: "Žádné z vybraných zařízení není připojeno",
+    ar: "لا يوجد جهاز متصل من الأجهزة المختارة",
+    "zh-Hant": "所選裝置都未連接",
+  };
+  for (const [lang, text] of Object.entries(PICKED_DEVICES_PANEL)) {
+    if (!PANEL[lang]) PANEL[lang] = {};
+    Object.assign(PANEL[lang], { 'None of the picked devices is connected': text });
   }
 
   const WATER_CATALOG = {
@@ -15708,6 +15745,38 @@
   for (const [lang, strings] of Object.entries(STRINGS)) {
     if (strings['s.workbuddy.showProgress'] && !strings['s.workbuddy.shareSessionTitles'])
       strings['s.workbuddy.shareSessionTitles'] = WORKBUDDY_TITLES_LABEL[lang] || WORKBUDDY_TITLES_LABEL.en;
+  }
+  // The usage switch: what WorkBuddy's model calls cost, drawn in a WorkBuddy chat's details panel. Written out per
+  // language beside the two switches above it.
+  const WORKBUDDY_USAGE_LABEL = {
+    en: 'Show token and credit totals in the session details (today, this month, busiest models)',
+    tr: 'Oturum ayrıntılarında token ve kredi toplamlarını göster (bugün, bu ay, en çok kullanılan modeller)',
+    de: 'Token- und Credit-Summen in den Sitzungsdetails zeigen (heute, diesen Monat, meistgenutzte Modelle)',
+    fr: 'Afficher les totaux de jetons et de crédits dans les détails de session (aujourd’hui, ce mois-ci, modèles les plus utilisés)',
+    es: 'Mostrar los totales de tokens y créditos en los detalles de la sesión (hoy, este mes, modelos más usados)',
+    it: 'Mostra i totali di token e crediti nei dettagli della sessione (oggi, questo mese, modelli più usati)',
+    pt: 'Mostrar os totais de tokens e créditos nos detalhes da sessão (hoje, este mês, modelos mais usados)',
+    'pt-BR': 'Mostrar os totais de tokens e créditos nos detalhes da sessão (hoje, este mês, modelos mais usados)',
+    ro: 'Arată totalurile de tokeni și credite în detaliile sesiunii (azi, luna aceasta, modelele cele mai folosite)',
+    nl: 'Token- en credittotalen tonen in de sessiedetails (vandaag, deze maand, meest gebruikte modellen)',
+    pl: 'Pokaż sumy tokenów i kredytów w szczegółach sesji (dziś, w tym miesiącu, najczęściej używane modele)',
+    ru: 'Показывать итоги токенов и кредитов в деталях сеанса (сегодня, в этом месяце, самые используемые модели)',
+    el: 'Εμφάνιση συνόλων token και πιστώσεων στις λεπτομέρειες συνεδρίας (σήμερα, αυτόν τον μήνα, πιο χρησιμοποιούμενα μοντέλα)',
+    vi: 'Hiện tổng token và tín dụng trong chi tiết phiên (hôm nay, tháng này, các mô hình dùng nhiều nhất)',
+    zh: '在会话详情中显示 token 和额度合计（今天、本月、最常用的模型）',
+    ja: 'セッション詳細にトークンとクレジットの合計を表示（今日、今月、よく使うモデル）',
+    ko: '세션 세부 정보에 토큰 및 크레딧 합계 표시 (오늘, 이번 달, 가장 많이 쓴 모델)',
+    id: 'Tampilkan total token dan kredit di detail sesi (hari ini, bulan ini, model paling sering dipakai)',
+    th: 'แสดงยอดรวมโทเค็นและเครดิตในรายละเอียดเซสชัน (วันนี้ เดือนนี้ โมเดลที่ใช้มากที่สุด)',
+    uk: 'Показувати підсумки токенів і кредитів у деталях сеансу (сьогодні, цього місяця, найуживаніші моделі)',
+    hi: 'सत्र विवरण में टोकन और क्रेडिट का योग दिखाएँ (आज, इस महीने, सबसे अधिक उपयोग किए गए मॉडल)',
+    cs: 'Zobrazit součty tokenů a kreditů v podrobnostech relace (dnes, tento měsíc, nejpoužívanější modely)',
+    ar: 'إظهار مجاميع الرموز والرصيد في تفاصيل الجلسة (اليوم، هذا الشهر، النماذج الأكثر استخدامًا)',
+    'zh-Hant': '在工作階段詳細資料中顯示 token 與額度合計（今天、本月、最常用的模型）',
+  };
+  for (const [lang, strings] of Object.entries(STRINGS)) {
+    if (strings['s.workbuddy.showProgress'] && !strings['s.workbuddy.showUsage'])
+      strings['s.workbuddy.showUsage'] = WORKBUDDY_USAGE_LABEL[lang] || WORKBUDDY_USAGE_LABEL.en;
   }
   const WORKBUDDY_APPROVAL_LABEL = {
     "tr": "WorkBuddy onaylarına telefonda izin ver",

@@ -4,6 +4,7 @@
 import { designGrid, gridForViewport, hasUprightLayout, landscapePlace, placeWidget, portraitLayout, uprightPlace, UPRIGHT_COLS, UPRIGHT_ROWS, widgetsOnGrid } from './grid.js';
 import { W } from './registry.js';
 import './appearance.js';
+import './tones.js';
 import { batteryReminder } from './battery-reminder.js';
 import { cached } from './widgets/helpers.js';
 import './widgets/basic.js';
@@ -26,6 +27,7 @@ import './widgets/slack.js';
 import './widgets/klipper.js';
 import './widgets/github-stars.js';
 import './widgets/bambu.js';
+import './widgets/phoneapps.js';
 
 // PhoneBox desk panel. Pages are grids of widgets, designed in the agent's settings page.
 // A phone is 12 × 6. A tablet keeps the 12 columns and adds rows, so the page holds more widgets.
@@ -71,7 +73,8 @@ export const $ = (id) => document.getElementById(id);
 // The native bridge (window.Android) is in every frame, sandboxed widgets included, so each call carries a key that only
 // the panel's own frames receive (MainActivity.bridgeKey). This wrapper adds it.
 const BRIDGE = ['battery', 'buzz', 'haptic', 'is24Hour', 'pcs', 'connectionSettings', 'selectPc', 'forgetPc', 'setBrightness', 'setHomeScreen', 'setOrientation',
-  'setPinned', 'setVolumeKeys', 'setStandby', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'trackpad', 'canWake', 'wakePc', 'openBridge', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'openGitHubRelease', 'nextAlarm', 'openAlarms', 'setTorch'];
+  'setPinned', 'setVolumeKeys', 'setStandby', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'trackpad', 'canWake', 'wakePc', 'openBridge', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'openGitHubRelease', 'nextAlarm', 'openAlarms', 'setTorch',
+  'phoneApps', 'launchApp'];
 export const bridge = typeof Android === 'undefined' ? null : Object.fromEntries(BRIDGE.filter((m) => typeof Android[m] === 'function')
   .map((m) => [m, (...args) => Android[m](window.__phoneboxKey || '', ...args)]));
 // Live preview inside the agent's layout editor: the layout comes from the editor (unsaved), not from the agent.
@@ -92,8 +95,9 @@ export const FALLBACK_PAGES = [{
 export const DEFAULT_CFG = {
   weather: { city: 'Tallinn', lat: 59.437, lon: 24.745, unit: 'celsius', model: '' },
   night: { enabled: true, start: '00:30', end: '07:30', brightness: 0.02 },
-  display: { showSeconds: true, idleReturnSec: 90, vibrate: true, finishToast: true, finishToastSec: 3, finishSound: false, approvalSound: false, notifySound: false, finishSoundVolume: 70, volumeKeys: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
+  display: { showSeconds: true, idleReturnSec: 90, vibrate: true, finishToast: true, finishToastSec: 3, finishSound: false, approvalSound: false, notifySound: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
   opencode: { alwaysCountdownSec: 10 },
+  workBuddy: { alwaysCountdownSec: 10 },
   pages: FALLBACK_PAGES,
   shortcuts: [],
 };
@@ -203,9 +207,10 @@ export const buzz = (p) => { try { if (bridge && !nightOn && cfg.display?.vibrat
 let chimeCtx = null, chimeIdle = 0;
 /**
  * A short tone for timers, made with Web Audio so the app needs no sound file. Silent on the night screen, like
- * buzz(). volume is a percentage (10–100); finished plays a rising three-note pattern instead of two beeps.
+ * buzz(). volume is a percentage (10–100); tone is one of the names in tones.js, or, as the timers pass it, true
+ * for the rising three-note pattern and false for two beeps.
  */
-export const chime = (volume, finished = false) => {
+export const chime = (volume, tone = false) => {
   try {
     if (nightOn) return;
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -213,28 +218,16 @@ export const chime = (volume, finished = false) => {
     if (!chimeCtx) chimeCtx = new Ctx();
     // a context made without a tap starts suspended in a desktop browser; the phone's WebView allows playback
     if (chimeCtx.state === 'suspended') { const r = chimeCtx.resume(); if (r && r.catch) r.catch(() => {}); }
-    const peak = 0.4 * Math.min(100, Math.max(10, +volume || 60)) / 100; // below 1, so two notes never clip
-    const notes = finished ? [660, 880, 1100] : [880, 880];
-    const t0 = chimeCtx.currentTime + 0.02;
-    notes.forEach((freq, i) => {
-      const at = t0 + i * 0.25, osc = chimeCtx.createOscillator(), gain = chimeCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, at);
-      gain.gain.setValueAtTime(0.0001, at);
-      gain.gain.linearRampToValueAtTime(peak, at + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.22); // a quick fade-out, no click at the end
-      osc.connect(gain);
-      gain.connect(chimeCtx.destination);
-      osc.start(at);
-      osc.stop(at + 0.24);
-    });
+    const length = PhoneBoxTones.play(chimeCtx, tone === true ? 'rising' : tone === false ? 'beeps' : tone, volume);
     clearTimeout(chimeIdle);
     const ctx = chimeCtx;
     chimeIdle = setTimeout(() => {
       try { if (ctx.state === 'running' && ctx.suspend) { const r = ctx.suspend(); if (r && r.catch) r.catch(() => {}); } } catch (_) {}
-    }, (notes.length * 0.25 + 1) * 1000);
+    }, (length + 1) * 1000);
   } catch (_) {}
 };
+/** The tone chosen in Settings › Display for a sound ('finish', 'approval' or 'notify'), or the one it always had (#1210). */
+export const soundTone = (sound) => PhoneBoxTones.pick(cfg.display?.[sound + 'Tone'], sound);
 export const transport = () => { try { return bridge ? bridge.transport() : ''; } catch (_) { return ''; } };
 
 /** h('div', 'cls', child, 'text', [more]) */
@@ -482,6 +475,13 @@ export function clockPeriod(date) {
 }
 export const fmtClock = (H, M, period = H < 12 ? 'AM' : 'PM') => (hour12() ? `${H % 12 || 12}:${pad(M)} ${period}` : `${pad(H)}:${pad(M)}`);
 const fmtNightClock = (d) => fmtClock(d.getHours(), d.getMinutes(), clockPeriod(d));
+// the night clock is sized by the screen's height, and also by its width for the characters it shows (style.css), so a
+// phone held upright or a 12-hour time with its period fits instead of being cut off (#1207)
+function showNightClock(d) {
+  const el = $('nClock'), text = fmtNightClock(d);
+  el.textContent = text;
+  el.style.setProperty('--n', String(Math.max(5, text.length)));
+}
 export const fmtHM = (d) => fmtClock(d.getHours(), d.getMinutes());
 export const fmtTime = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ':' + pad(m % 60) : m) + ':' + pad(s % 60); };
 export function fmtRate(bps) {
@@ -1324,7 +1324,7 @@ export function notifyTransitions(sessions, changes = null) {
     prevStatus.set(s.id, s.status);
   }
   workBuddyBusyAt = nextBusyAt;
-  if (finished > 0 && cfg.display?.finishSound) chime(cfg.display.finishSoundVolume ?? 70, true);
+  if (finished > 0 && cfg.display?.finishSound) chime(cfg.display.finishSoundVolume ?? 70, soundTone('finish'));
   workLoaded = true;
 }
 
@@ -1569,7 +1569,7 @@ export function handleNotify(d) {
   if ((typeof d.sound === 'boolean' ? d.sound : cfg.display?.notifySound === true) && !idle() && !nightOn
     && performance.now() - notifyChimeAt > 1500) {
     notifyChimeAt = performance.now();
-    chime(cfg.display?.finishSoundVolume ?? 70);
+    chime(cfg.display?.finishSoundVolume ?? 70, soundTone('notify'));
   }
   if (d.wake && nightOn) { wakeUntil = Date.now() + 30_000; setNight(false); }
   undim();
@@ -1657,7 +1657,7 @@ export function renderApproval() {
     lastTouch = Date.now();
     undim();
     // before the night screen wakes: chime() keeps quiet at night, like the finish sound
-    if (cfg.display?.approvalSound) chime(cfg.display.finishSoundVolume ?? 70);
+    if (cfg.display?.approvalSound) chime(cfg.display.finishSoundVolume ?? 70, soundTone('approval'));
     if (nightOn) { wakeUntil = Date.now() + 60_000; setNight(false); }
     buzz('0,120,80,120,80,240');
     // A prompt whose answer is still in flight comes back locked: it can be shown again while its own post runs.
@@ -1665,10 +1665,14 @@ export function renderApproval() {
     $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = submitting.has(a.id);
     $('apCustomText').value = '';
     renderChoices(a);
-    // Allow always saves a pattern for the whole project: give the thumb ten seconds (as configured) before it can
-    // be pressed by accident.
-    const countdown = Math.max(0, Math.min(60, cfg.opencode?.alwaysCountdownSec ?? 10));
-    if (countdown > 0 && a.kind !== 'question' && a.always) startAlwaysCountdown(countdown); else stopAlwaysCountdown();
+    // Allow always saves for the whole project: give the thumb ten seconds (as configured) before
+    // it can be pressed by accident. OpenCode saves a pattern, WorkBuddy a workspace + tool — each
+    // reads its own agent's countdown.
+    const wbSource = /workbuddy/i.test(a.source || '');
+    const countdown = Math.max(0, Math.min(60, wbSource ? cfg.workBuddy?.alwaysCountdownSec ?? 10 : cfg.opencode?.alwaysCountdownSec ?? 10));
+    // a card without a countdown must not keep the previous card's "· 9" (OpenCode and WorkBuddy count separately)
+    if (countdown > 0 && a.kind !== 'question' && a.always) startAlwaysCountdown(countdown);
+    else { stopAlwaysCountdown(); $('apAlways').textContent = t('panel.allowAlways'); }
   }
   // A question that carries its answers (OpenCode's, or Claude Code's with "Answer Claude Code's questions on the phone"
   // on) lets the phone send the pick — or a typed answer when allowed. Any other question is answered at the PC; the phone
@@ -1694,9 +1698,9 @@ export function renderApproval() {
   $('apCustom').hidden = !(asking && a.custom);
   if (asking && a.custom) $('apCustomText').placeholder = t('panel.answerCustom');
   const source = a.source || 'AI agent';
-  const sourceKind = /opencode/i.test(source) ? 'opencode' : /codex/i.test(source) ? 'codex' : /claude/i.test(source) ? 'claude' : 'agent';
+  const sourceKind = /opencode/i.test(source) ? 'opencode' : /codex/i.test(source) ? 'codex' : /claude/i.test(source) ? 'claude' : /workbuddy/i.test(source) ? 'workbuddy' : 'agent';
   // the card wears the agent's own glyph: OpenCode's diamond (as on the sessions widget), Codex's circle, Claude's asterisk
-  $('apLogo').textContent = sourceKind === 'opencode' ? '◈' : sourceKind === 'codex' ? '◎' : sourceKind === 'claude' ? '✳' : '◆';
+  $('apLogo').textContent = sourceKind === 'opencode' ? '◈' : sourceKind === 'codex' ? '◎' : sourceKind === 'claude' ? '✳' : sourceKind === 'workbuddy' ? '❖' : '◆';
   $('apLogo').className = `ap-logo ${sourceKind}`;
   $('apSource').textContent = source;
   $('apProject').textContent = a.project || a.session || '';
@@ -1982,7 +1986,7 @@ export function handleEvent(e) {
   else if (e.kind === 'reload') location.reload();
 }
 
-export const WIDGET_ICONS = { camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', clipboard: '📋', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙',
+export const WIDGET_ICONS = { phoneapps: '📱', camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', clipboard: '📋', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙',
   github: '🐙', 'github-stars': '⭐', processes: '⚙️', shortcuts: '🎛️', button: '🔘', worldclock: '🌍', calendar: '📅', pomodoro: '🍅', focushistory: '📈', countdown: '⏳', note: '📝', command: '💻',
   push: '📡', mqtt: '🛰️', inbox: '📬', label: '🔤', analog: '🕰️', progress: '📆', stopwatch: '⏱️', timer: '⏲️', alarm: '⏰', counter: '🔢', breathe: '🫁', quote: '💬',
   checklist: '✅', battery: '🔋', topprocs: '🔥', quotaring: '🎯', volume: '🔊', sun: '🌅', air: '🍃', 'prayer-times': '🕌', hackernews: '📰', hadash: '🏡', feeds: '🗞️', photos: '🖼️', exchange: '💱', crypto: '🪙', image: '🖼️', pcswitch: '🖥️', pagebuttons: '🧭', 'plex-queue': '🎛️', 'plex-playlists': '🎶' };
@@ -2624,7 +2628,7 @@ export const homeIndex = () => { const id = cfg.homePage || cfg.display?.homePag
 // A rule that holds its page "while active" keeps it (no idle return, up to display.holdMaxMin); when the rule ends the
 // panel goes back to the page it came from, unless you moved on yourself in the meantime.
 export let ruleHold = null;   // { rule, name, page, from, at, priority }
-export let navQueue = [];     // { kind: 'goto' | 'back' | 'home', rule, name, detail, page, hold, priority, countdown, at }
+export let navQueue = [];     // { kind: 'goto' | 'back' | 'home', rule, name, detail, page, hold, priority, countdown, now, at }
 let navCount = null;          // { req, until, total }
 let navTimer = 0;
 let lastAutoSwitch = 0;
@@ -2645,7 +2649,7 @@ export function requestPage(d) {
     if (back && ruleHold?.rule === rule && curPage === ruleHold.page) { ruleHold.at = Date.now(); return pump(); }
   }
   navQueue.push({ kind: 'goto', rule, name: d.name || null, detail: d.detail || '', page, hold: !!(d.hold && rule),
-    priority: d.priority ?? 5, countdown: d.countdown, at: Date.now() });
+    priority: d.priority ?? 5, countdown: d.countdown, now: !!d.now, at: Date.now() });
   soon();
 }
 
@@ -2737,7 +2741,9 @@ function nextRequest() {
   const ending = hold && navQueue.some((r) => r.kind === 'back' && r.rule === hold.rule);
   const blocked = (r) => r.kind === 'goto' && hold && !ending && r.priority < hold.priority;
   const order = { goto: 0, back: 1, home: 2 };
-  return navQueue.filter((r) => !blocked(r)).sort((a, b) => order[a.kind] - order[b.kind] || b.priority - a.priority || a.at - b.at)[0] || null;
+  // a macro's page: step (now) goes before requests that are still waiting for you to finish
+  return navQueue.filter((r) => !blocked(r)).sort((a, b) => order[a.kind] - order[b.kind] || !!b.now - !!a.now
+    || b.priority - a.priority || a.at - b.at)[0] || null;
 }
 
 /** Why a request has to wait, or '' when it may go. */
@@ -2745,9 +2751,11 @@ function waitReason(req) {
   if (!$('approval').hidden) return 'after the permission prompt';
   if (req.kind === 'home') return '';
   if (pagePaused) return t('panel.pagePausedWait');
+  if (sheet || !$('overview').hidden) return 'waits until you are done';
+  // a macro's page: step was asked for on purpose, often by a tap on this panel: no touch grace, no dwell (#1248)
+  if (req.now) return '';
   const grace = (dsp().touchGraceSec ?? 20) * 1000;
   if (Date.now() - lastUserTouch < grace) return 'waits until you are done';
-  if (sheet || !$('overview').hidden) return 'waits until you are done';
   const dwell = (dsp().minDwellSec ?? 15) * 1000 - (Date.now() - lastAutoSwitch);
   if (dwell > 0) return `in ${Math.ceil(dwell / 1000)} s`;
   return '';
@@ -3680,7 +3688,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) undi
 export function tick() {
   if (lastHour12 !== null && hour12() !== lastHour12) { buildLayout(); renderRulesBtn(); }
   const now = new Date();
-  $('nClock').textContent = fmtNightClock(now);
+  showNightClock(now);
   $('nDate').textContent = now.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' });
   if (aodOn && nightOn) renderAodWeather();
   const nowMs = now.getTime();
@@ -4104,7 +4112,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && lastHour12 !== null && hour12() !== lastHour12) {
     buildLayout();
     renderRulesBtn();
-    $('nClock').textContent = fmtNightClock(new Date());
+    showNightClock(new Date());
   }
 });
 // the phone's song at once: with the computer off no state frame comes to ask for it, and the push from onResume runs before this
