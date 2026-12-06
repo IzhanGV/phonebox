@@ -27,6 +27,7 @@ import './widgets/slack.js';
 import './widgets/klipper.js';
 import './widgets/github-stars.js';
 import './widgets/bambu.js';
+import './widgets/octoprint.js';
 import './widgets/phoneapps.js';
 
 // PhoneBox desk panel. Pages are grids of widgets, designed in the agent's settings page.
@@ -64,6 +65,8 @@ export function quotaText(s) {
   if ((m = /^(\d+(?:\.\d+)?)-hour$/.exec(s))) return tpv('{n}-hour', { n: m[1] });
   if ((m = /^(\d+)-day$/.exec(s))) return tpv('{n}-day', { n: m[1] });
   if ((m = /^Credits: (.*)$/.exec(s))) return tpv('Credits: {n}', { n: m[1] === 'unlimited' ? tp('unlimited') : m[1] });
+  if ((m = /^\$(\d+(?:\.\d+)?) left$/.exec(s))) return tpv('${n} left', { n: m[1] });
+  if ((m = /^Purchased \$(\d+(?:\.\d+)?)$/.exec(s))) return tpv('Purchased ${n}', { n: m[1] });
   return s;
 }
 export let LOCALE = I18n ? I18n.getLocale() : 'en-GB';
@@ -205,6 +208,9 @@ export const buzz = (p) => { try { if (bridge && !nightOn && cfg.display?.vibrat
 // One AudioContext for the whole panel: Chrome limits how many can be open, so a new one per chime would run out.
 // It is suspended a second after the last tone, so a panel that runs all day doesn't keep an audio output open.
 let chimeCtx = null, chimeIdle = 0;
+// A resumed context reports "running" before its output plays: on a slow phone the output
+// needs 0.3 to 0.4 s more, which swallowed a whole chime scheduled right away.
+const CHIME_RESUME_LEAD = 0.4;
 /**
  * A short tone for timers, made with Web Audio so the app needs no sound file. Silent on the night screen, like
  * buzz(). volume is a percentage (10–100); tone is one of the names in tones.js, or, as the timers pass it, true
@@ -216,14 +222,33 @@ export const chime = (volume, tone = false) => {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     if (!chimeCtx) chimeCtx = new Ctx();
-    // a context made without a tap starts suspended in a desktop browser; the phone's WebView allows playback
-    if (chimeCtx.state === 'suspended') { const r = chimeCtx.resume(); if (r && r.catch) r.catch(() => {}); }
-    const length = PhoneBoxTones.play(chimeCtx, tone === true ? 'rising' : tone === false ? 'beeps' : tone, volume);
-    clearTimeout(chimeIdle);
     const ctx = chimeCtx;
-    chimeIdle = setTimeout(() => {
-      try { if (ctx.state === 'running' && ctx.suspend) { const r = ctx.suspend(); if (r && r.catch) r.catch(() => {}); } } catch (_) {}
-    }, (length + 1) * 1000);
+    const name = tone === true ? 'rising' : tone === false ? 'beeps' : tone;
+    const play = (lead) => {
+      try {
+        const length = PhoneBoxTones.play(ctx, name, volume, lead);
+        clearTimeout(chimeIdle);
+        chimeIdle = setTimeout(() => {
+          try { if (ctx.state === 'running' && ctx.suspend) { const r = ctx.suspend(); if (r && r.catch) r.catch(() => {}); } } catch (_) {}
+        }, (lead + length + 1) * 1000);
+      } catch (_) {}
+    };
+    if (ctx.state !== 'suspended') { play(0.02); return; }
+    // Suspended after the last chime, or made without a tap in a desktop browser (the phone's WebView allows
+    // playback). The tones are scheduled only once it runs again, and later than usual. A resume
+    // that takes seconds (a browser waiting for a tap) drops the chime; it would ring long after its moment.
+    clearTimeout(chimeIdle);
+    const asked = performance.now();
+    const resumed = () => {
+      if (performance.now() - asked < 3000) { play(CHIME_RESUME_LEAD); return; }
+      // dropped: let the output sleep again, as it would have after the chime
+      clearTimeout(chimeIdle);
+      chimeIdle = setTimeout(() => {
+        try { if (ctx.state === 'running' && ctx.suspend) { const r = ctx.suspend(); if (r && r.catch) r.catch(() => {}); } } catch (_) {}
+      }, 1000);
+    };
+    const r = ctx.resume();
+    if (r && r.then) r.then(resumed, () => {}); else resumed();
   } catch (_) {}
 };
 /** The tone chosen in Settings › Display for a sound ('finish', 'approval' or 'notify'), or the one it always had (#1210). */
@@ -908,6 +933,7 @@ export function phoneBattery() {
 export function quotaProviders() { return D.quotas?.providers || []; }
 // An extra account's card is `claude@<label>`: a widget set to `claude` shows every Claude account, or it names one.
 export const quotaWanted = (want, id) => want.includes(id) || want.includes(String(id).split('@')[0]);
+// The default shared list. Ollama stays out of it: it is off until ticked (the agent's default list leaves it out too).
 export const ALL_PROVIDERS = ['claude', 'codex', 'antigravity', 'grok'];
 /**
  * The providers a widget shows (#351): its own Providers list, or else the shared one in Settings › AI quotas ("Tracked
@@ -1238,6 +1264,7 @@ export const Q_STYLE = {
   codex: { color: '#e5e7eb', light: '#161616', logo: '◎' },
   cursor: { color: '#67e8f9', light: '#176473', logo: '◆' },
   grok: { color: '#f8fafc', light: '#333333', logo: '✶' },
+  ollama: { color: '#a5b4fc', light: '#4338ca', logo: '◉' },
 };
 
 export function fmtReset(ts) {
@@ -1651,7 +1678,8 @@ export function renderApproval() {
     approvalShown = a.id;
     // a high-risk card opens with the full command on screen: the
     // truncated text is exactly where a dangerous tail would hide
-    detailExpanded = !!a.highRisk;
+    // A reply card (a finished Claude Code turn) opens with Claude's whole message: the card has room for it (#1254)
+    detailExpanded = !!a.highRisk || (a.kind === 'question' && !!a.reply);
     clearConfirmAllow();
     $('apAllow').textContent = t('panel.allow');
     lastTouch = Date.now();
@@ -1693,7 +1721,9 @@ export function renderApproval() {
   // such answer and keep their two buttons. Three buttons are tighter: the countdown steps aside while the third shows.
   $('apAlways').hidden = asking || !a.always;
   box.classList.toggle('with-always', !asking && !!a.always);
-  box.classList.toggle('with-choices', options.length > 0 || (asking && !!a.custom));
+  // only answer buttons push the question aside: a card with just a text field (a reply card, a typed answer) keeps the
+  // question filling the card, with the field and the buttons below it (#1254)
+  box.classList.toggle('with-choices', options.length > 0);
   $('apChoices').hidden = options.length === 0;
   $('apCustom').hidden = !(asking && a.custom);
   if (asking && a.custom) $('apCustomText').placeholder = t('panel.answerCustom');
@@ -1835,7 +1865,8 @@ function lockApprovalCard() {
 // while it was down is never replayed. An approval lost that way leaves the command waiting in the dark with nothing
 // on screen, so ask for the list outright as well instead of relying on the event alone. Only while the panel is on
 // screen: the answer is needed when someone is looking, and a phone in a pocket should not poll all night.
-setInterval(() => { if (!PREVIEW && !idle()) loadApprovals(); }, 5000);
+// not while the computer can't be reached: setOnline(true) asks again at once, and each failed ask costs connections (#1291)
+setInterval(() => { if (!PREVIEW && !idle() && online !== false) loadApprovals(); }, 5000);
 
 export async function decide(decision, value, label) {
   const a = approvals[0];
@@ -1986,7 +2017,7 @@ export function handleEvent(e) {
   else if (e.kind === 'reload') location.reload();
 }
 
-export const WIDGET_ICONS = { phoneapps: '📱', camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', clipboard: '📋', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙',
+export const WIDGET_ICONS = { phoneapps: '📱', camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', octoprint: '🖨️', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', clipboard: '📋', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙',
   github: '🐙', 'github-stars': '⭐', processes: '⚙️', shortcuts: '🎛️', button: '🔘', worldclock: '🌍', calendar: '📅', pomodoro: '🍅', focushistory: '📈', countdown: '⏳', note: '📝', command: '💻',
   push: '📡', mqtt: '🛰️', inbox: '📬', label: '🔤', analog: '🕰️', progress: '📆', stopwatch: '⏱️', timer: '⏲️', alarm: '⏰', counter: '🔢', breathe: '🫁', quote: '💬',
   checklist: '✅', battery: '🔋', topprocs: '🔥', quotaring: '🎯', volume: '🔊', sun: '🌅', air: '🍃', 'prayer-times': '🕌', hackernews: '📰', hadash: '🏡', feeds: '🗞️', photos: '🖼️', exchange: '💱', crypto: '🪙', image: '🖼️', pcswitch: '🖥️', pagebuttons: '🧭', 'plex-queue': '🎛️', 'plex-playlists': '🎶' };
@@ -2689,7 +2720,7 @@ function softGo(i) {
     pager.classList.remove('fade');
     if (pagePaused && !pausedBefore) return; // paused during the fade: this automatic switch is dropped
     goPage(i, true);
-  }, 320);
+  }, document.body.dataset.theme === 'instrument' ? 180 : 320); // the length of #pager's fade in the theme's CSS
 }
 
 function perform(req) {
@@ -3716,12 +3747,40 @@ export function tick() {
 // ---------------------------------------------------------------- data from the agent
 // The wallpaper (Settings › Display): one picture behind every page, darkened and optionally blurred so the widgets
 // stay readable. Its revision is in the URL, so an unchanged picture comes from the cache and a new one is fetched.
-let wallpaperRev = null;
+let wallpaperRev = null;   // the revision drawn
+let wallpaperWant = null;  // the revision being loaded
+let wallpaperRetry = 0, wallpaperWait = 0;
+
+// The picture is loaded first and drawn only once it arrived. A load that fails (the phone started before its Wi-Fi
+// reached the computer) is tried again, later each time, instead of leaving the panel black until the picture
+// changes: the config the panel starts from is the same one, so nothing else would ask again (#1266).
+function loadWallpaper(rev) {
+  if (rev !== wallpaperWant) wallpaperWait = 0; // another picture starts from the shortest wait; a retry keeps its own
+  wallpaperWant = rev;
+  clearTimeout(wallpaperRetry);
+  const url = `${API}/wallpaper?v=${encodeURIComponent(String(rev))}`;
+  const img = new Image();
+  img.onload = () => {
+    if (wallpaperWant !== rev) return;
+    wallpaperWant = null;
+    wallpaperWait = 0;
+    const el = document.getElementById('wallpaper');
+    if (!el) return;
+    el.style.backgroundImage = `url("${url}")`;
+    wallpaperRev = rev;
+  };
+  img.onerror = () => {
+    if (wallpaperWant !== rev) return;
+    wallpaperWait = Math.min(300_000, wallpaperWait ? wallpaperWait * 2 : 5_000);
+    wallpaperRetry = setTimeout(() => { if (wallpaperWant === rev) loadWallpaper(rev); }, wallpaperWait);
+  };
+  img.src = url;
+}
 function applyWallpaper(w = {}) {
   const rev = cfg.wallpaperRev ?? null;
   let el = document.getElementById('wallpaper');
   document.body.classList.toggle('has-wallpaper', rev != null);
-  if (rev == null) { el?.remove(); wallpaperRev = null; return; }
+  if (rev == null) { el?.remove(); wallpaperRev = wallpaperWant = null; clearTimeout(wallpaperRetry); wallpaperWait = 0; return; }
   if (!el) {
     el = document.createElement('div');
     el.id = 'wallpaper';
@@ -3731,16 +3790,18 @@ function applyWallpaper(w = {}) {
   const num = (v, def, max) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(max, Math.max(0, +v)) : def);
   el.style.setProperty('--wp-dim', String(num(w.dim, 45, 90) / 100));
   el.style.setProperty('--wp-blur', `${num(w.blur, 0, 20)}px`);
-  if (rev !== wallpaperRev) {
-    el.style.backgroundImage = `url("${API}/wallpaper?v=${encodeURIComponent(String(rev))}")`;
-    wallpaperRev = rev;
-  }
+  if (rev === wallpaperRev) {
+    // back to the picture on screen while another was loading: that load is no longer wanted
+    if (wallpaperWant != null) { wallpaperWant = null; clearTimeout(wallpaperRetry); wallpaperWait = 0; }
+  } else if (rev !== wallpaperWant) loadWallpaper(rev);
 }
 
 function applyTheme() {
   const theme = cfg.display?.theme;
-  const name = ['amoled', 'midnight', 'warm', 'graphite', 'white'].includes(theme) ? theme : 'default';
+  const name = ['amoled', 'midnight', 'warm', 'graphite', 'white', 'instrument', 'terminal'].includes(theme) ? theme : 'default';
   document.body.dataset.theme = name;
+  // on <html> too: theme-instrument.css sets its colours there, for everything under it (#1260)
+  document.documentElement.dataset.theme = name;
   return name;
 }
 
@@ -3749,12 +3810,16 @@ export function applyDisplay() {
   const langChanged = I18n ? I18n.setLang(d.language || 'auto') : false;
   LOCALE = I18n ? I18n.getLocale() : 'en-GB';
   I18n?.applyDom();
-  applyTheme();
+  const theme = applyTheme();
   applyEInk(d.eInk === true);
-  const accent = hexToRgb(d.accent);
+  // the default teal accent was picked for the default look; the instrument theme keeps its signal orange unless the
+  // user chose a colour of their own (#1260)
+  // and the terminal theme its phosphor green
+  const stock = !d.accent || d.accent.toLowerCase() === '#2dd4bf';
+  const accent = (theme === 'instrument' || theme === 'terminal') && stock ? null : hexToRgb(d.accent);
   const before = DEFAULT_AMBIENT;
   const beforeTint = artTint;
-  DEFAULT_AMBIENT = accent || '45, 212, 191';
+  DEFAULT_AMBIENT = accent || (theme === 'instrument' ? '255, 106, 43' : theme === 'terminal' ? '51, 255, 102' : '45, 212, 191');
   document.documentElement.style.setProperty('--accent', `rgb(${DEFAULT_AMBIENT})`);
   artTint = d.artTint !== false;
   if (before !== DEFAULT_AMBIENT || beforeTint !== artTint || !artTint) setAmbient(artTint ? currentArtColor : null);
@@ -4073,6 +4138,8 @@ function applyEInk(enabled) {
   if (fastTimer !== null && enabled === eInk) return;
   eInk = enabled;
   document.body.classList.toggle('e-ink', enabled);
+  // on <html> too: the terminal theme's scanlines are drawn there and leave out on e-ink
+  document.documentElement.classList.toggle('e-ink', enabled);
   if (enabled) {
     beatN = 0;
     document.documentElement.classList.remove('beat-2', 'beat-3', 'beat-4');

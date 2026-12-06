@@ -63,6 +63,8 @@ public sealed class AgentConfig
     public GentleShellConfig GentleShell { get; set; } = new();
     /// <summary>Antigravity chats on the AI sessions widget (off by default).</summary>
     public AntigravityConfig Antigravity { get; set; } = new();
+    /// <summary>Mistral Vibe sessions on the AI sessions widget (off by default).</summary>
+    public VibeConfig Vibe { get; set; } = new();
     /// <summary>Usage stats of the local llama-swap LLM router; off until its address is entered.</summary>
     [JsonConverter(typeof(LlamaSwapSectionJsonConverter))]
     public LlamaSwapConfig LlamaSwap { get; set; } = new();
@@ -95,12 +97,16 @@ public sealed class AgentConfig
     public SteamConfig Steam { get; set; } = new();
     /// <summary>Slack unread mentions and direct messages (the user token is write-only and stays on this computer).</summary>
     public SlackConfig Slack { get; set; } = new();
+    /// <summary>Ollama Cloud quotas: the API key is write-only and stays on this computer (OLLAMA_API_KEY is used without one).</summary>
+    public OllamaConfig Ollama { get; set; } = new();
     /// <summary>An MQTT broker the agent connects to (off by default). Like the Home Assistant token, none of it goes to the phone.</summary>
     public MqttConfig Mqtt { get; set; } = new();
     /// <summary>Klipper printers on the local network, read through Moonraker (off by default). The phone gets their names and state, never their addresses or API keys.</summary>
     public KlipperConfig Klipper { get; set; } = new();
     /// <summary>Bambu Lab printers on the local network (off by default). The phone gets their names and reports, never their access codes.</summary>
     public BambuConfig Bambu { get; set; } = new();
+    /// <summary>OctoPrint printers on the local network (off by default). The phone gets their names and state, never their addresses or API keys.</summary>
+    public OctoPrintConfig OctoPrint { get; set; } = new();
     /// <summary>The phone's microphone, played into a virtual audio cable (Windows; off by default).</summary>
     public PhoneMicConfig PhoneMic { get; set; } = new();
 
@@ -208,6 +214,13 @@ public sealed class AgentConfig
     /// Antigravity.
     /// </summary>
     public bool ShowAntigravityQuota() => ShowProviderQuota("antigravity");
+
+    /// <summary>
+    /// True when an enabled page (including enabled Smart Stack children) shows Ollama quotas: a Quotas or CodexBar
+    /// widget, or a Clock with its status line, whose providers include Ollama, or a Quota ring set to Ollama.
+    /// Ollama is not in the default provider list, so this stays false until someone picks it.
+    /// </summary>
+    public bool ShowOllamaQuota() => ShowProviderQuota("ollama");
 
     private bool ShowProviderQuota(string id) => Widgets(enabledPagesOnly: true)
         .Any(w => w.Type switch
@@ -356,7 +369,7 @@ public sealed class DisplayConfig
     /// page holds more widgets. Off by default: turning it on changes how an arranged tablet looks.
     /// </summary>
     public bool TabletRows { get; set; }
-    /// <summary>default, amoled, midnight, warm, graphite or white.</summary>
+    /// <summary>default, amoled, midnight, warm, graphite, white, instrument or terminal.</summary>
     public string Theme { get; set; } = "default";
     /// <summary>Reduce motion and fast widget refreshes on e-ink displays.</summary>
     [JsonConverter(typeof(OptInBoolJsonConverter))]
@@ -559,6 +572,15 @@ public sealed class AntigravityConfig
     /// <summary>Show recent Antigravity chats on the AI sessions widget (off by default).</summary>
     public bool Sessions { get; set; }
     /// <summary>Show each Antigravity chat's title from its local annotation file on the phone (off by default).</summary>
+    public bool ShareSessionTitles { get; set; }
+}
+
+public sealed class VibeConfig
+{
+    /// <summary>Show recent Mistral Vibe sessions on the AI sessions widget (off by default).</summary>
+    public bool Sessions { get; set; }
+    /// <summary>Show each Vibe session's title on the phone. The title is the session name from Vibe, so it
+    /// stays off the phone until you turn it on, like Pi's and Antigravity's.</summary>
     public bool ShareSessionTitles { get; set; }
 }
 
@@ -944,6 +966,32 @@ public sealed class SlackConfig
     }
 }
 
+public sealed class OllamaConfig
+{
+    /// <summary>
+    /// An Ollama API key (ollama.com/settings/keys) for the Ollama quota card. Settings may write it but never read it.
+    /// Empty: the agent uses the OLLAMA_API_KEY environment variable instead.
+    /// </summary>
+    public string? ApiKey { get; set; }
+
+    /// <summary>The settings page's copy: "apiKeySet" instead of the key, as for the Slack token.</summary>
+    internal static void Redact(System.Text.Json.Nodes.JsonObject config)
+    {
+        if (config["ollama"] is not System.Text.Json.Nodes.JsonObject ollama) return;
+        var set = ollama["apiKey"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var k) && k.Length > 0;
+        ollama.Remove("apiKey");
+        ollama["apiKeySet"] = set;
+    }
+
+    /// <summary>A save without a key (the page never had it) keeps the stored one; "" clears it.</summary>
+    internal static bool KeepApiKey(AgentConfig? proposed, OllamaConfig stored)
+    {
+        if (proposed?.Ollama is not { ApiKey: null } ollama || stored.ApiKey is null) return false;
+        ollama.ApiKey = stored.ApiKey;
+        return true;
+    }
+}
+
 public sealed class HomeAssistantConfig
 {
     public string? Url { get; set; }
@@ -1051,15 +1099,17 @@ public sealed partial class ConfigStore(string path)
 
     /// <summary>
     /// Puts back each write-only secret the settings page leaves out of a save: the MQTT password, the Slack token, the
-    /// Klipper printers' API keys and the Bambu Lab printers' access codes. Every check runs on its own; true when any
+    /// Ollama API key, the Klipper and OctoPrint printers' API keys and the Bambu Lab printers' access codes. Every check runs on its own; true when any
     /// put one back, so the body is written again from <paramref name="proposed"/>.
     /// </summary>
     internal static bool KeepWriteOnly(AgentConfig? proposed, AgentConfig current)
     {
         var kept = MqttConfig.KeepPassword(proposed, current.Mqtt);
         kept |= SlackConfig.KeepToken(proposed, current.Slack);
+        kept |= OllamaConfig.KeepApiKey(proposed, current.Ollama);
         kept |= KlipperConfig.KeepApiKeys(proposed, current.Klipper);
         kept |= BambuConfig.KeepAccessCodes(proposed, current.Bambu);
+        kept |= OctoPrintConfig.KeepApiKeys(proposed, current.OctoPrint);
         return kept;
     }
 
@@ -1202,8 +1252,9 @@ public sealed partial class ConfigStore(string path)
         c.Weather.Unit = WeatherUnitJsonConverter.Normalize(c.Weather.Unit);
         c.Weather.Model = WeatherModelJsonConverter.Normalize(c.Weather.Model);
         c.CodexBar ??= new();
-        // The same ids as the checkboxes in settings.html (cb_claude, cb_codex, cb_antigravity, cb_grok).
-        c.CodexBar.Providers = (c.CodexBar.Providers ?? []).Where(p => p is "claude" or "codex" or "antigravity" or "grok").Distinct().ToArray();
+        // The same ids as the checkboxes in settings.html (cb_claude, cb_codex, cb_antigravity, cb_grok, cb_ollama,
+        // cb_opencode). OpenCode's quota comes from CodexBar (codexbar usage --provider opencode) (#1295).
+        c.CodexBar.Providers = (c.CodexBar.Providers ?? []).Where(p => p is "claude" or "codex" or "antigravity" or "grok" or "ollama" or "opencode").Distinct().ToArray();
         c.CodexBar.PageSize = Math.Clamp(c.CodexBar.PageSize, 0, 6);
         c.CodexBar.RotateInterval = Math.Clamp(c.CodexBar.RotateInterval, 2, 300);
         c.Night ??= new();
@@ -1229,7 +1280,7 @@ public sealed partial class ConfigStore(string path)
         c.WorkBuddy.TimeoutSec = Math.Clamp(c.WorkBuddy.TimeoutSec, 10, 3600);
         c.Display ??= new();
         c.Display.Appearance?.Normalize();
-        c.Display.Theme = c.Display.Theme is "amoled" or "midnight" or "warm" or "graphite" or "white" ? c.Display.Theme : "default";
+        c.Display.Theme = c.Display.Theme is "amoled" or "midnight" or "warm" or "graphite" or "white" or "instrument" or "terminal" ? c.Display.Theme : "default";
         c.Display.Hour12 = Hour12JsonConverter.Normalize(c.Display.Hour12);
         c.Display.WeekStart = c.Display.WeekStart is "auto" or "sunday" ? c.Display.WeekStart : "monday";
         c.Display.PageBar = c.Display.PageBar is "dots" or "auto" or "bar" or "hidden" ? c.Display.PageBar : "dots";
@@ -1383,6 +1434,7 @@ public sealed partial class ConfigStore(string path)
         c.Mqtt = MqttConfig.Normalized(c.Mqtt);
         c.Klipper = KlipperConfig.Normalized(c.Klipper);
         c.Bambu = BambuConfig.Normalized(c.Bambu);
+        c.OctoPrint = OctoPrintConfig.Normalized(c.OctoPrint);
         c.PhoneMic ??= new();
         var mic = c.PhoneMic;
         if (!ScrcpyAudio.MicSources.Contains(mic.Source)) mic.Source = "mic-camcorder";
@@ -1399,6 +1451,8 @@ public sealed partial class ConfigStore(string path)
         c.Steam.ApiKey = string.IsNullOrWhiteSpace(c.Steam.ApiKey) ? null : c.Steam.ApiKey.Trim();
         c.Slack ??= new();
         c.Slack.Token = string.IsNullOrWhiteSpace(c.Slack.Token) ? null : c.Slack.Token.Trim();
+        c.Ollama ??= new();
+        c.Ollama.ApiKey = string.IsNullOrWhiteSpace(c.Ollama.ApiKey) ? null : c.Ollama.ApiKey.Trim();
         if (string.IsNullOrWhiteSpace(c.Obs.Url)) c.Obs.Url = ObsConfig.DefaultUrl;
         c.HomeAssistant ??= new();
         c.HomeAssistant.Url = string.IsNullOrWhiteSpace(c.HomeAssistant.Url) ? null : c.HomeAssistant.Url.Trim().TrimEnd('/');
@@ -1910,6 +1964,7 @@ internal sealed class AlwaysCountdownSecJsonConverter : JsonConverter<int>
 
 public sealed class CodexBarConfig
 {
+    // Ollama is left out: it needs an API key and asks an online service, so it is ticked by hand.
     public string[] Providers { get; set; } = ["claude", "codex", "antigravity", "grok"];
     public bool Rotate { get; set; } = true;
     public int PageSize { get; set; } = 2;

@@ -2,6 +2,84 @@
 
 ## Unreleased
 
+## 0.10.13 — 2026-12-05
+
+**New widget:** OctoPrint printer, in the Web & data category: printers run by OctoPrint (OctoPi) on your network,
+with progress, time left, the file and the temperatures. Add it from the page editor's catalog.
+
+- Phone app, for a freeze after about an hour with the computer away (#1291, report by
+  [heysosa18](https://github.com/heysosa18)): while the computer can't be reached the panel no longer asks for
+  permission prompts every 5 seconds (it asks again once the computer answers, within a few seconds), which halves the connections the
+  app opens while it waits. If the app's main thread stops answering for 20 seconds, it now logs that thread's stack, the
+  page bridge's and its open file descriptors by kind (`adb logcat -s PhoneBox`), and before Android 10, where the
+  descriptor limit is about 1024, the descriptor count is logged from 400 instead of 1000.
+- AI quotas: **OpenCode** can be ticked in Settings › General › AI quotas & CodexBar. Its quota comes through CodexBar
+  (`codexbar usage --provider opencode`); the agent's settings check used to drop `opencode` from the shared list, so a
+  quotas widget following it showed "No quota providers enabled" (#1295, report by [sunmaxim](https://github.com/sunmaxim)).
+- AI sessions: **Mistral Vibe** sessions can be shown on the widget next to Claude Code, Codex, Grok and the others,
+  behind Settings › General › Vibe sessions (off by default; titles behind a switch of their own). The agent reads each
+  recent session's `listing-summary.json` (or `meta.json`) and lock file under `~/.vibe/logs/session` and keeps only the
+  session id, its times, the project folder, status, model, effort and token counters, plus the title while titles are
+  shared; the preview text and the journals are never kept or sent (#1296, by
+  [seguinGregory](https://github.com/seguinGregory)).
+- Sounds: a chime that plays after a quiet spell (a session finished, a permission prompt, a notification, a timer)
+  is no longer lost on slower phones. The panel lets its audio output sleep between chimes, and a phone can need
+  0.3–0.4 s after waking it before anything is heard; the tones now wait until it has woken and start 0.4 s later.
+  A wake that takes over 3 s drops the chime rather than ringing late (#1279, by [lshegll](https://github.com/lshegll)).
+- Night screen and AOD: the Wake button (shown while the computer can't be reached) wears the night screen's dim
+  colours instead of a bright pill, and drifts with the night clock when pixel shift is on, so it doesn't mark an OLED
+  screen over a night. It stays there to wake the computer (#1275, report by
+  [KaMilkshine233](https://github.com/KaMilkshine233)).
+- White theme: in the calendar, today's date on a Saturday or Sunday is readable again (light on the dark pill),
+  instead of grey on it.
+- **Discord** widget: the voice channels of a server open on screen (unfolded in the list, or chosen in Side by side)
+  show how many people are in them, not only favourites, and the server's 🔊 total counts them too. The panel names
+  the open servers (ids only) and the agent reads their channels for 30 s after the last call, at most 10 servers,
+  within the same 20 reads every 10 s as the favourites; only the counts reach the phone, and nothing is stored
+  (#1163, #1280, by [HighWolf](https://github.com/HighWolf)).
+- Wallpaper: a phone that starts before it can reach the computer (on Wi-Fi, often) shows the wallpaper once it can,
+  instead of a black background until the picture is changed. The panel loads the picture first, draws it once it
+  arrived, and tries again after 5 seconds, then later each time, up to every 5 minutes (#1266, report by
+  [xPach0](https://github.com/xPach0)).
+- **OctoPrint printer** widget (Web & data): printers run by OctoPrint, such as OctoPi on a Raspberry Pi, with the
+  state, progress, time left and finish time, the file and the temperatures, on the Klipper printer card. Up to four
+  printers in Settings › General › OctoPrint printers, on the local network only, each with an API key that never
+  reaches the phone. The agent only reads `/api/job` and `/api/printer`, every 5 seconds and only while a widget on an
+  enabled page shows the printer; it sends no command. Off by default, with a PRIVACY row and docs/OCTOPRINT.md
+  (#1264, #1265, by [yasinuruturk](https://github.com/yasinuruturk)).
+- Settings › Display › Theme: **Instrument**, a theme that makes the panel look like desk equipment: warm graphite
+  surfaces and cream text without glow, muted ink colours for the metrics with signal orange for what needs attention,
+  key caps with the shortcut's colour along the edge, and gauges that settle like a needle (no motion with reduced
+  motion on). With the accent left at the default teal it uses signal orange; a chosen accent is kept. The other themes
+  are unchanged (#1260, by [MarcozVD](https://github.com/MarcozVD)).
+- Settings › Display › Theme: **Terminal**, an old green-phosphor terminal: monospace type with a soft glow (JetBrains
+  Mono, VT323 and Share Tech Mono, bundled under the SIL Open Font License), static scanlines and a vignette, square
+  cards with corner ticks, segmented "loading" bars, `>` `$` `./` prompts and a blinking cursor after the date. The
+  metrics get their own phosphor shades, and status colours keep their meaning: amber for warnings, red for errors and
+  waiting sessions. Reduced motion stops the blinking and drops the scanlines; e-ink drops the scanlines, vignette and
+  glow. With the accent left at the default teal it uses phosphor green; a chosen accent is kept (finishes #1268, by
+  [DheerajPiduru52](https://github.com/DheerajPiduru52)).
+- **Checklist** widget: the items can be edited on the phone. The ✎ next to the count opens an editor with the list:
+  tap an item to rename it, ✕ removes it, and the field at the bottom adds one. Each change is saved on the computer at
+  once, through a narrow endpoint that changes only that widget's items, so every phone and Settings show the same
+  list; a list changed elsewhere in the meantime is reloaded instead of overwritten. Ticks stay on their items when
+  rows above them are removed or renamed, on this phone or elsewhere (#1252, request by [Maher-W](https://github.com/Maher-W)).
+- **AI quotas**: Ollama Cloud, a fifth provider. It reads `ollama.com/api/balance` with an API key saved in Settings ›
+  General › AI quotas & CodexBar (write-only, never sent to the phone) or, without one, `OLLAMA_API_KEY`, and asks only
+  while an enabled page shows Ollama: it is not ticked by default. Current plans show one **Monthly** limit with the
+  included dollars left; legacy plans show **Session** and **Weekly**. A PRIVACY row names the request (#1231, by
+  [bryan1993-HA](https://github.com/bryan1993-HA)).
+- Reply card (Reply from the phone when Claude Code finishes a turn): Claude's message fills the card and opens in
+  full, with the text field and Done at the bottom. A card with a text field but no answer buttons no longer keeps the
+  message to a quarter of the screen above an empty band (#1254, report by [tarmps](https://github.com/tarmps)).
+- WebView check: a phone whose WebView comes from its maker (Huawei's `com.huawei.webview` 15.0.4.326, Xiaomi's
+  `com.miui.webview`) is no longer reported as outdated from its own version number, which is not the Chromium version.
+  The phone app now also sends the Chromium version from its WebView's user agent, and the check uses that when it is
+  there; without it, only Google's, Chrome's and the open-source WebView's versions are read as Chromium versions
+  (#1255, report by [SKYL1NE-34](https://github.com/SKYL1NE-34)).
+- The macro help in Settings › Shortcuts mentions the `page:` step in every language, not only in English,
+  Portuguese (Brazil), Greek and Vietnamese (#1248).
+
 ## 0.10.12 — 2026-12-04
 
 - Macros: a `page:` step switches the phone to a page: its id, its number (1 = first), `next` or `prev`. An id or a
