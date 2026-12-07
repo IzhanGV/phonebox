@@ -18,7 +18,8 @@ public sealed record OtherGame(string Id, string Name, string Source, bool Cover
 /// <summary>
 /// Games installed outside Steam, shown by the game library widget next to Steam's: found on their own, with nothing to
 /// set up, no account and no network. Read from what the launchers leave on this computer (the Epic Games Launcher's
-/// manifests; the registry keys of the EA app, GOG Galaxy, Ubisoft Connect and the Rockstar Games Launcher), and from the
+/// manifests; the registry keys of the EA app, GOG Galaxy, Ubisoft Connect and the Rockstar Games Launcher; the Xbox
+/// app's games folders and the Riot Client's records), from the Start menu and desktop shortcuts, and from the
 /// drives, for the games no launcher lists (a portable copy, a mod, an old disc install), told from other programs by what
 /// only games carry (<see cref="LooksLikeAGame"/>). A game's program is chosen from its folder (<see cref="PickExe"/>);
 /// installers, uninstallers, crash reporters and redistributables are never chosen. Nothing is read while no library
@@ -29,7 +30,7 @@ public sealed record OtherGame(string Id, string Name, string Source, bool Cover
 public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> log, GameCovers? covers = null)
 {
     /// <summary>A found game and how it starts: a launcher's own address (Epic, Ubisoft), or its program in its folder.</summary>
-    internal sealed record Found(string Id, string Name, string Source, string Dir, string? Exe, string? Url);
+    internal sealed record Found(string Id, string Name, string Source, string Dir, string? Exe, string? Url, Starter? Start = null);
 
     /// <summary>How often the launchers' records are read again (the registry and Epic's manifests: quick).</summary>
     internal const int RescanMs = 10 * 60_000;
@@ -176,7 +177,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
                 launchersFailed = true;
                 lock (_gate) launchers = _lastLaunchers;
             }
-            found = Scan(launchers, drives);
+            found = WithShortcuts(Scan(launchers, drives), ReadLinks());
             // the publisher's name for the game, carried by its program ("Grand Theft Auto IV" in a folder "GTA 4 LCPDFR")
             if (covers is not null)
                 foreach (var g in found) names[g.Id] = GameCovers.NamesOf(g.Name, g.Source == "epic" ? null : GameCovers.ProductName(g.Exe));
@@ -223,8 +224,12 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
     {
         "Games", "Jogos", "Juegos", "Jeux", "Spiele", "Giochi", "Gry", "Игры", "Program Files", "Program Files (x86)", "XboxGames",
         "Epic Games", "GOG Games", "GOG Galaxy", "Origin Games", "EA Games", "Electronic Arts", "Rockstar Games", "Ubisoft",
-        "Ubisoft Game Launcher", "Riot Games", "Battle.net", "Blizzard Entertainment", "Bethesda.net Launcher", "Amazon Games",
+        "Ubisoft Game Launcher", "Riot Games", "Downloads", "Descargas", "Battle.net", "Blizzard Entertainment", "Bethesda.net Launcher", "Amazon Games",
     };
+
+    /// <summary>The <see cref="Holders"/> a user makes to keep games in: every folder with a program there is one.</summary>
+    private static readonly HashSet<string> GameFolders = new(StringComparer.OrdinalIgnoreCase)
+        { "Games", "Jogos", "Juegos", "Jeux", "Spiele", "Giochi", "Gry", "Игры" };
 
     /// <summary>Folders that are never a game: the system's, the launchers themselves, Steam (its games come from Steam), tools.</summary>
     private static readonly HashSet<string> NotGames = new(StringComparer.OrdinalIgnoreCase)
@@ -233,7 +238,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         "NVIDIA", "NVIDIA Corporation", "Common Files", "WindowsApps", "Microsoft", "Windows Defender", "dotnet", "Steam", "SteamLibrary",
         "Launcher", "EA Desktop", "EA app", "Origin", "Social Club", "Epic Games Launcher", "Epic Online Services", "DirectXRedist",
         "GalaxyClient", "Battle.net Launcher", "cache", "data", "locales", "logs", "node_modules", "site-packages", "Python", "Git", "Java",
-        "Windows.old", "inetpub",
+        "Windows.old", "inetpub", "Riot Client", "Instaladores", "Installers",
     };
 
     /// <summary>
@@ -287,6 +292,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         {
             var drive = new Budget(MaxFoldersPerDrive);
             var candidates = new List<string>();
+            var sorted = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // folders in a games folder of the user's
             void Look(string dir, int level)
             {
                 if (!drive.Take()) return;
@@ -304,7 +310,11 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
                         if (level < 3 && Directory.Exists(games) && !SteamLibrary.IsLink(games)) Look(games, level + 1);
                     }
                     else if (Holders.Contains(name) && level < 3) Look(sub, level + 1);
-                    else candidates.Add(sub);
+                    else
+                    {
+                        candidates.Add(sub);
+                        if (level > 0 && GameFolders.Contains(Path.GetFileName(dir))) sorted.Add(sub);
+                    }
                 }
             }
             Look(root, 0);
@@ -313,7 +323,9 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
                 if (drive.Spent) break; // the drive's folders are spent: the rest of its candidates are not looked into
                 // one budget for both looks at a candidate: its program and its signs share the per-game limit
                 var budget = new Budget(MaxFoldersPerGame, drive);
-                if (Game(dir, budget) is { } g && LooksLikeAGame(dir, Path.GetDirectoryName(g.Exe!)!, budget)) yield return g;
+                // what is kept in a folder called Games (Juegos...) was put there as a game: no sign is asked of it
+                if (Game(dir, budget) is { } g && (sorted.Contains(dir) && !Directory.Exists(Path.Combine(dir, ".git"))
+                    || LooksLikeAGame(dir, Path.GetDirectoryName(g.Exe!)!, budget))) yield return g;
             }
         }
     }
@@ -697,6 +709,8 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
             ("gog", () => FromKeys("gog", Keys(@"SOFTWARE\WOW6432Node\GOG.com\Games"))),
             ("ubisoft", () => FromKeys("ubisoft", Keys(@"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs"))),
             ("rockstar", () => FromKeys("rockstar", Keys(@"SOFTWARE\WOW6432Node\Rockstar Games"))),
+            ("xbox", () => FromXbox(DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName))),
+            ("riot", () => FromRiot(Path.Combine(data, "Riot Games"))),
         });
     }
 
@@ -789,7 +803,23 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         // when it is still a program (a launcher's record could name any file) that no other account could have put
         // there (see Unsafe): the shell starts it so a game that asks for administrator rights still gets the prompt
         string? exe = null;
-        if (g.Url is not null)
+        if (g.Url is null && g.Start is { } start)
+        {
+            // another program starts it: the game's folder must still be there, and that program pass its own check
+            if (!Usable(g.Dir) || Path.GetDirectoryName(start.Exe) is not { } home || !Usable(home)
+                || ProgramIn(home, start.Exe) is not { } program) return new("notinstalled", "That game is not installed");
+            // a launcher's program with a publisher named must carry its signature; a shortcut's program passes the permissions
+            // check, or is signed (a signed program cannot be altered without breaking the signature)
+            var why = start.SignedBy is { } who ? (SignedBy(program, who) ? null : "is not signed by " + who)
+                : Unsafe(home, program) is { } open && !SignedBy(program, "") ? open : null;
+            if (why is not null)
+            {
+                log.LogWarning("not starting {Name} from the phone: its launcher {Why}", g.Name, why);
+                return Unprotected;
+            }
+            exe = program;
+        }
+        else if (g.Url is not null)
         {
             if (!Usable(g.Dir)) return new("notinstalled", "That game is not installed");
         }
@@ -808,7 +838,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         try
         {
             StartProcess(g.Url is not null ? UrlStart(g.Url, g.Source)
-                : new ProcessStartInfo { FileName = exe!, WorkingDirectory = Path.GetDirectoryName(exe!)!, UseShellExecute = true });
+                : new ProcessStartInfo { FileName = exe!, Arguments = g.Start?.Args ?? "", WorkingDirectory = Path.GetDirectoryName(exe!)!, UseShellExecute = true });
             log.LogInformation("game started from the phone: {Name} ({Source})", g.Name, g.Source);
             return null;
         }

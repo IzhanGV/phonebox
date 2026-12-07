@@ -56,7 +56,7 @@ Last updated: 2026-11-26 (PhoneBox 0.9.30).
   keeps its last 30 toasts.
 - **Game library**: the Game library widget reads Steam's own files on this computer (the installed games' manifests,
   `localconfig.vdf` for when each was last played, covers from Steam's library cache, and the game running now). On
-  Windows it also reads what the Epic Games Launcher (its manifests), the EA app, GOG Galaxy, Ubisoft Connect and the
+  Windows it also reads the Xbox games folders and their package manifests, the Riot Client's records under ProgramData, the Start menu and desktop shortcuts, and what the Epic Games Launcher (its manifests), the EA app, GOG Galaxy, Ubisoft Connect and the
   Rockstar Games Launcher (their registry keys) leave on this computer, and looks through the folders at the top of each
   drive for installed games (skipping links and system folders). The games' names, their folders, the program or launcher
   link that starts each one and the programs' icons are kept in memory only, never in a file; the log names a game only

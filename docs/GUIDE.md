@@ -158,7 +158,7 @@ display's vibration switch and night mode like the panel's other ones.
 first, in the order you ticked them, then the most recently played, with their covers, the game being played and update progress.
 A game Steam does not know (one from another launcher, a mod, a game started by its own program) can join them:
 make it a shortcut and tick it in **Other games**; it comes after the favorites, with the picture uploaded for the
-shortcut as its cover, and a tap runs the shortcut. On Windows the widget also finds, on its own, the games installed outside Steam: the ones the Epic
+shortcut as its cover, and a tap runs the shortcut. This build also finds the games of the Xbox app and the Riot Client, every folder with a program inside a folder of yours called Games (or Juegos, Jogos...), and games that a Start menu or desktop shortcut points to; a game found on a drive starts as the shortcut with its name does. On Windows the widget also finds, on its own, the games installed outside Steam: the ones the Epic
 Games Launcher (its manifests), the EA app, GOG Galaxy, Ubisoft Connect and the Rockstar Games Launcher (their registry keys)
 installed, and the games on the drives that no launcher lists (a portable copy, a mod, an old disc install): the folders at
 the top of each drive, and inside folders such as Games or Program Files, that hold a program and something only games carry
