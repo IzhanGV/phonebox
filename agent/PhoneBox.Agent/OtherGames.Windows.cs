@@ -89,7 +89,13 @@ public sealed partial class OtherGames
         var name = string.IsNullOrWhiteSpace(shown) || shown.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)
             ? Path.GetFileName(dir) : shown.Trim();
         var exe = ProgramIn(content, Named(config, "Executable")?.Attribute("Name")?.Value);
-        return new Found(IdOf(dir), name, "xbox", dir, exe, $@"shell:AppsFolder\{package}_{PublisherHash(publisher)}!{app}");
+        // the package's own logo (a program's icon is often the engine's plain one), the biggest it names that is there
+        var logo = new[] { "Square480x480Logo", "Square150x150Logo", "StoreLogo" }
+            .Select(a => Named(config, "ShellVisuals")?.Attribute(a)?.Value)
+            .Where(f => f is not null && f.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && !f.Contains("..") && !Path.IsPathRooted(f))
+            .Select(f => Path.Combine(content, f!.Replace('\\', Path.DirectorySeparatorChar)))
+            .FirstOrDefault(File.Exists);
+        return new Found(IdOf(dir), name, "xbox", dir, exe, $@"shell:AppsFolder\{package}_{PublisherHash(publisher)}!{app}", Logo: logo);
 
         static bool Plain(string s) => s.Length is > 0 and < 200 && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_');
     }

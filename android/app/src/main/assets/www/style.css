@@ -2520,6 +2520,8 @@ body.controls-left #approval.with-always .ap-btn, body.controls-right #approval.
 .sl-cover.has-art img { opacity: 1; }
 /* your own game's picture is the icon uploaded for its shortcut, rarely a 2:3 cover: shown whole, not cut to the tile */
 .sl-tile.own .sl-cover img { object-fit: contain; padding: 12%; box-sizing: border-box; }
+/* an Xbox game's package logo is square art: whole and as wide as the button */
+.sl-tile.own.logo .sl-cover img { padding: 0; }
 .sl-initials { font-size: clamp(14px, 9cqh, 26px); font-weight: 800; color: rgba(255, 255, 255, .5); letter-spacing: .04em; }
 /* width: an older Android WebView (119) sizes a line inside a flex <button> to its text, so the ellipsis never came */
 .sl-name { width: 100%; font-size: 11px; line-height: 1.2; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

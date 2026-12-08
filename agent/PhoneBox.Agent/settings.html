@@ -1459,6 +1459,7 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
 <script src="../panel/locale-zz-phone-oled.js"></script>
 <script src="../panel/locale-zz-screen-camera.js"></script>
 <script src="../panel/locale-zz-gamefolders.js"></script>
+<script src="../panel/locale-zz-gamecovers.js"></script>
 <script src="../panel/i18n.js"></script>
 <script src="../panel/appearance.js"></script>
 <script src="../panel/tones.js"></script>
@@ -3170,6 +3171,7 @@ function optionField(w, o, onValChange) {
         h('div', { class: 'hint' }, t('s.hadash.help'), needs, link('https://github.com/ersinkoc/phonebox/blob/main/docs/HOME-ASSISTANT.md', t('s.hadash.guide'))));
     }
     case 'steam-games': return steamGamesEditor(w, o, set);
+    case 'game-covers': return gameCoversEditor(o);
     case 'plex-playlists': return plexPlaylistsEditor(w, o, set);
     case 'shortcuts': {
       const cur = () => { const x = optVal(w, o); return Array.isArray(x) ? x : []; };
@@ -3202,6 +3204,67 @@ function steamGamesEditor(w, o, set) {
     .catch(() => box.replaceChildren(h('span', { class: 'hint' }, t('w.steamlib.notFound'))));
   load();
   return h('div', { class: 'field' }, h('label', {}, o.label), box, h('button', { class: 'btn sm', onclick: load }, t('s.js.refresh')));
+}
+
+// Steam library: your own picture for one game's button. Kept by the agent per game (not in the widget's options), so it
+// is saved at once and every Game library shows it.
+function gameCoversEditor(o) {
+  let covers = {};
+  const select = h('select', { 'aria-label': o.label, onchange: () => show() });
+  const img = h('img', { alt: '', style: { width: '60px', height: '90px', objectFit: 'cover', borderRadius: '6px', flex: '0 0 auto' } });
+  img.addEventListener('error', () => { img.style.visibility = 'hidden'; });
+  img.addEventListener('load', () => { img.style.visibility = 'visible'; });
+  const file = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' }, onchange: async (e) => {
+    const f = e.target.files[0], id = select.value;
+    e.target.value = '';
+    if (f && id) send(id, 'POST', await smallPicture(f));
+  } });
+  const choose = h('button', { class: 'btn sm', type: 'button', onclick: () => file.click() }, t('s.display.wallpaperUpload'));
+  const remove = h('button', { class: 'btn sm', type: 'button', onclick: () => send(select.value, 'DELETE') }, t('s.k.remove'));
+  const show = () => {
+    const id = select.value, rev = covers[id];
+    img.style.visibility = 'hidden';
+    if (id) img.src = '/api/steam/cover?id=' + encodeURIComponent(id) + (rev ? '&v=' + encodeURIComponent(rev) : '');
+    choose.disabled = !id;
+    remove.style.display = rev ? '' : 'none';
+  };
+  const send = async (id, method, body) => {
+    try {
+      const res = await fetch('/api/settings/game-cover?id=' + encodeURIComponent(id), { method, body, headers: body?.type ? { 'Content-Type': body.type } : {} });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || t('s.k.uploadFailed'));
+      toast(t(method === 'DELETE' ? 's.js.coverRemoved' : 's.js.coverSaved'));
+    } catch (err) { toast(err.message, true); }
+    load();
+  };
+  const json = (url) => fetch(url, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : Promise.reject()));
+  const load = () => Promise.all([json('/api/steam/games'), json('/api/settings/game-covers')]).then(([games, mine]) => {
+    covers = mine || {};
+    const was = select.value;
+    // a ★ marks the games that already have a picture of yours
+    select.replaceChildren(...(Array.isArray(games) ? games : []).map((g) => h('option', { value: g.id }, (covers[g.id] ? '★ ' : '') + g.name)));
+    if (was && [...select.options].some((x) => x.value === was)) select.value = was;
+    show();
+  }).catch(() => show());
+  load();
+  return h('div', { class: 'field' }, h('label', {}, o.label),
+    h('div', { class: 'row', style: { gap: '10px', alignItems: 'center' } }, img,
+      h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', minWidth: '0', flex: '1' } }, select,
+        h('div', { class: 'row', style: { gap: '8px' } }, file, choose, remove))),
+    h('span', { class: 'hint' }, t('s.js.coverHint')));
+}
+// A chosen picture, made no bigger than a cover needs (the phone decodes it whole): at most 900 px on its longer side.
+// What the browser cannot draw is sent as it is, and the agent says what is wrong with it.
+async function smallPicture(f) {
+  try {
+    const bmp = await createImageBitmap(f);
+    const k = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bmp.width * k));
+    canvas.height = Math.max(1, Math.round(bmp.height * k));
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    return (await new Promise((done) => canvas.toBlob(done, 'image/webp', 0.9))) || f;
+  } catch (_) { return f; }
 }
 
 // Home Assistant widget: one row per entity (id, display name, icon, what to show, whether the phone may switch it).

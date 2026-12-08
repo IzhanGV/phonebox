@@ -36,6 +36,21 @@ public class OtherGamesWindowsTests : IDisposable
         var g = Assert.Single(OtherGames.FromXbox([_dir]));
         Assert.Equal(("Pirate Seas", "xbox", @"shell:AppsFolder\Studio.Pirates_55nm5eh3cm0pr!Game"), (g.Name, g.Source, g.Url));
         Assert.EndsWith("Pirates.exe", g.Exe);
+        Assert.Null(g.Logo); // none named
+    }
+
+    [Fact]
+    public void AnXboxGameShowsItsPackagesLogo()
+    {
+        Make("XboxGames/Pirates/Content/MicrosoftGame.config",
+            "<Game><ShellVisuals Square480x480Logo=\"Resources\\Big.png\" StoreLogo=\"Resources\\Store.png\"/></Game>");
+        Make("XboxGames/Pirates/Content/appxmanifest.xml",
+            "<Package xmlns=\"urn:x\"><Identity Name=\"Studio.Pirates\" Publisher=\"CN=x\"/><Applications><Application Id=\"Game\"/></Applications></Package>");
+        Make("XboxGames/Pirates/Content/Resources/Store.png");
+        // the big one is named but not there: the next one
+        Assert.EndsWith("Store.png", Assert.Single(OtherGames.FromXbox([_dir])).Logo);
+        Make("XboxGames/Pirates/Content/Resources/Big.png");
+        Assert.EndsWith("Big.png", Assert.Single(OtherGames.FromXbox([_dir])).Logo);
     }
 
     [Fact]

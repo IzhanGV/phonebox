@@ -88,6 +88,7 @@ builder.Services.AddSingleton(_ => new ShortcutIconUploads(Path.Combine(configDi
 builder.Services.AddSingleton(_ => new SoundUploads(Path.Combine(configDir, "sounds")));
 builder.Services.AddSingleton(_ => new WallpaperStore(configDir));
 builder.Services.AddSingleton(_ => new PagePictures(Path.Combine(configDir, "page-pictures")));
+builder.Services.AddSingleton(_ => new CustomCovers(Path.Combine(configDir, "custom-covers")));
 builder.Services.AddSingleton<PairingCodes>();
 // The iOS app's cable link: usbmuxd reaches the app's loopback relay, and each authenticated pipe carries the
 // panel's TLS to the Wi-Fi listener above (see IosUsbBridge). It starts on its own and is quiet without an iPhone.
@@ -1024,18 +1025,27 @@ app.MapPost("/api/slack/refresh", (SlackMonitor slack, HttpResponse res) =>
 // Steam library from Steam's own files on this computer (no API key, no account): installed games, covers, the game
 // being played. Nothing is read while no Steam library widget is on an enabled page.
 // "others": the games found on this computer outside Steam (OtherGames).
-app.MapGet("/api/steam/library", (SteamLibrary library, OtherGames others) =>
+app.MapGet("/api/steam/library", (SteamLibrary library, OtherGames others, CustomCovers custom) =>
 {
     var v = library.View();
-    return Results.Json(new { v.Enabled, v.Found, v.Error, v.Running, v.Games, Others = others.List() });
+    // "covers": the games you gave a picture of your own (CustomCovers)
+    return Results.Json(new { v.Enabled, v.Found, v.Error, v.Running, v.Games, Others = others.List(), Covers = custom.All() });
 });
 // The installed games (id and name) for the widget's favorites picker in settings. Not in Lan.cs: the computer only.
 app.MapGet("/api/steam/games", (SteamLibrary library, OtherGames others) =>
     Results.Json(library.Installed().Concat(others.List().Select(g => new SteamPick(g.Id, g.Name)))));
 // A cover from Steam's appcache/librarycache, for an installed app id only (SteamLibrary.FindCover checks the path).
 // The id goes in the query string: the Android app lets image requests through by exact path (READ_ONLY_IMAGES).
-app.MapGet("/api/steam/cover", (string? id, SteamLibrary library, OtherGames others, HttpResponse res) =>
+app.MapGet("/api/steam/cover", (string? id, string? v, SteamLibrary library, OtherGames others, CustomCovers custom, HttpResponse res) =>
 {
+    // your own picture for this game comes first; kept for good only under the address of these very bytes
+    if (custom.Read(id) is { } mine)
+    {
+        res.Headers.CacheControl = v == WallpaperStore.ContentRevision(mine.Bytes).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            ? "private, max-age=31536000, immutable" : "no-store";
+        res.Headers.XContentTypeOptions = "nosniff";
+        return Results.File(mine.Bytes, mine.ContentType);
+    }
     // a game found outside Steam ("x:…"): its store art, or its program's own icon
     if (id?.StartsWith("x:", StringComparison.Ordinal) == true)
     {
@@ -1055,6 +1065,15 @@ app.MapGet("/api/steam/cover", (string? id, SteamLibrary library, OtherGames oth
 // only with that widget's "Let the phone start games" on (off by default), like the App console and Dictation.
 // A game found outside Steam ("x:…") starts by its launcher or its program, only with that widget's own "Let the phone
 // start the games found outside Steam" on as well (off by default, on top of the Steam option); OtherGames.Launch checks both.
+// your own covers (Settings: the Game library widget). Under /api/settings, so local only; the phone sees a change with
+// its next look at the library.
+app.MapGet("/api/settings/game-covers", (CustomCovers custom) => Results.Json(custom.All()));
+app.MapPost("/api/settings/game-cover", async (string? id, HttpRequest req, CustomCovers custom) =>
+    CustomCovers.Name(id) is null ? Results.NotFound(new { error = "Unknown game" })
+    : custom.Save(id, await WallpaperStore.ReadBounded(req.Body)) is { } error ? Results.BadRequest(new { error })
+    : Results.Ok(new { ok = true }));
+app.MapDelete("/api/settings/game-cover", (string? id, CustomCovers custom) =>
+    custom.Remove(id) is { } error ? Results.BadRequest(new { error }) : Results.Ok(new { ok = true }));
 // the settings page's "Choose folder…": a folder window on this computer. Not one of the phone's paths.
 app.MapPost("/api/games/pick-folder", async () =>
 {

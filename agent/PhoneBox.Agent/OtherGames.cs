@@ -13,7 +13,7 @@ namespace PhoneBox.Agent;
 /// out). No path reaches the phone. <c>Cover</c>: a picture can be asked for; <c>Art</c>: it is the game's store art
 /// (portrait), not its program's icon.
 /// </summary>
-public sealed record OtherGame(string Id, string Name, string Source, bool Cover, IReadOnlyList<string> Shortcuts, bool Art = false);
+public sealed record OtherGame(string Id, string Name, string Source, bool Cover, IReadOnlyList<string> Shortcuts, bool Art = false, bool Logo = false);
 
 /// <summary>
 /// Games installed outside Steam, shown by the game library widget next to Steam's: found on their own, with nothing to
@@ -30,7 +30,7 @@ public sealed record OtherGame(string Id, string Name, string Source, bool Cover
 public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> log, GameCovers? covers = null)
 {
     /// <summary>A found game and how it starts: a launcher's own address (Epic, Ubisoft), or its program in its folder.</summary>
-    internal sealed record Found(string Id, string Name, string Source, string Dir, string? Exe, string? Url, Starter? Start = null, bool Picked = false);
+    internal sealed record Found(string Id, string Name, string Source, string Dir, string? Exe, string? Url, Starter? Start = null, bool Picked = false, string? Logo = null);
 
     /// <summary>How often the launchers' records are read again (the registry and Epic's manifests: quick).</summary>
     internal const int RescanMs = 10 * 60_000;
@@ -112,7 +112,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         }
         return sorted.Select(g => art && covers!.CoverFile(g.Id) is not null
             ? new OtherGame(g.Id, g.Name, g.Source, true, StartedBy(g, programs), true)
-            : new OtherGame(g.Id, g.Name, g.Source, g.Exe is not null, StartedBy(g, programs))).ToList();
+            : new OtherGame(g.Id, g.Name, g.Source, g.Exe is not null || g.Logo is not null, StartedBy(g, programs), Logo: g.Logo is not null)).ToList();
     }
 
     /// <summary>The ids of the shortcuts whose program is in the game's folder.</summary>
@@ -818,7 +818,8 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         return list;
     }
 
-    /// <summary>A found game's picture: its store art (JPEG) when kept, else its program's icon (PNG); or null.</summary>
+    /// <summary>A found game's picture: its store art (JPEG) when kept, else the logo its package carries (an Xbox game),
+    /// else its program's icon (PNG); or null.</summary>
     public (byte[] Bytes, string Type)? Cover(string? id)
     {
         if (id is null || !id.StartsWith("x:", StringComparison.Ordinal)) return null;
@@ -828,8 +829,20 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
             try { return (File.ReadAllBytes(file), "image/jpeg"); } catch { }
         // the list is up to ten minutes old: a link put on the program's path since (above the game's folder, at it, or
         // below it) is not followed
+        if (g.Logo is not null && ReadLogo(g.Dir, g.Logo) is { } logo) return (logo, "image/png");
         if (g.Exe is null || !Usable(g.Dir) || LinkBelow(g.Dir, g.Exe)) return null;
         return ReadIcon(g.Exe) is { } png ? (png, "image/png") : null;
+    }
+
+    private static byte[]? ReadLogo(string dir, string logo)
+    {
+        try
+        {
+            if (!Usable(dir) || LinkBelow(dir, logo) || new FileInfo(logo) is not { Exists: true, Length: <= WallpaperStore.MaxBytes }) return null;
+            var bytes = File.ReadAllBytes(logo);
+            return WallpaperStore.LooksValid(".png", bytes) ? bytes : null;
+        }
+        catch { return null; }
     }
 
     /// <summary>Overridable for tests: reads a program's icon, as a PNG.</summary>

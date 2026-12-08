@@ -1114,11 +1114,21 @@
       const c = await config();
       const mine = shownWidgets(c).filter((w) => w.type === 'steam-library');
       return json({ enabled: mine.length > 0, found: true, error: null, running: '900010',
+        covers: JSON.parse(localStorage.getItem('pb-demo-covers') || '{}'),
         games: DEMO_GAMES.map(([id, name, hoursAgo, state, progress]) => ({ id, name, lastPlayed: hoursAgo == null ? 0 : Math.floor(now() / 1000) - hoursAgo * 3600,
           sizeGb: 12.5, state, progress, cover: true })),
         // games found on this computer outside Steam (OtherGames)
         // (shortcuts: the ids of your shortcuts that start a program in the game's folder; none here)
         others: mine.length ? DEMO_OTHERS.map(([id, name, source]) => ({ id, name, source, cover: false, shortcuts: [] })) : [] });
+    }
+    // your own covers (CustomCovers): only which games have one is kept; the picture itself is drawn like any cover
+    const myCovers = () => JSON.parse(localStorage.getItem('pb-demo-covers') || '{}');
+    if (path === '/api/settings/game-covers') return json(myCovers());
+    if (path === '/api/settings/game-cover') {
+      const all = myCovers();
+      if (method === 'DELETE') delete all[q.get('id')]; else all[q.get('id')] = String(now());
+      localStorage.setItem('pb-demo-covers', JSON.stringify(all));
+      return json({ ok: true });
     }
     // the favorites picker lists the games found outside Steam too, by name, like the agent
     if (path === '/api/steam/games') {

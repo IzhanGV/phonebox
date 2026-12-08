@@ -202,6 +202,47 @@ test('the settings editor picks favorite games from the installed list', async (
   expect(errors).toEqual([]);
 });
 
+test('a picture of your own can be given to a game and taken away again', async ({ page }) => {
+  const errors = watch(page);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await open(page, '/settings/#pages', {});
+  await page.locator('#canvas .wb').first().click();
+  const field = page.locator('#inspector .field').filter({ hasText: /^Your own picture for a game's button/ });
+  const select = field.locator('select');
+  await expect(select.locator('option')).toHaveCount(12);
+  await select.selectOption({ label: 'Old Fort' });
+  const remove = field.getByRole('button', { name: 'Remove' });
+  await expect(remove).toBeHidden();
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpEAAAAAElFTkSuQmCC', 'base64');
+  await field.locator('input[type=file]').setInputFiles({ name: 'fort.png', mimeType: 'image/png', buffer: png });
+  await expect(toast(page, 'Cover saved')).toBeVisible();
+  await expect(select.locator('option:checked')).toHaveText('★ Old Fort');
+  await remove.click();
+  await expect(toast(page, 'Cover removed')).toBeVisible();
+  await expect(select.locator('option:checked')).toHaveText('Old Fort');
+  await expect(remove).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('a game with a picture of yours fills its button with it', async ({ page }) => {
+  await page.goto('/panel/');
+  await page.evaluate((c) => {
+    localStorage.clear();
+    localStorage.setItem('pb-demo-config', JSON.stringify(c));
+    localStorage.setItem('pb-demo-covers', JSON.stringify({ 900040: '77' }));
+  }, config({ favorites: ['900040'], limit: 2 }));
+  await page.reload();
+  const tiles = page.locator('.w-steam-library .sl-tile');
+  await expect(tiles.locator('.sl-name').first()).toHaveText('Deep Circuit');
+  const src = await page.evaluate(async () => {
+    const { gameCover } = await import('/panel/widgets/steam-library.js');
+    return [gameCover({ id: 'x:1', name: 'A', cover: true, custom: '77' }), gameCover({ id: '5', name: 'B', cover: true })]
+      .map((c) => c.querySelector('img').getAttribute('src'));
+  });
+  expect(src[0]).toMatch(/steam\/cover\?id=x%3A1&v=77$/);
+  expect(src[1]).toMatch(/steam\/cover\?id=5$/);
+});
+
 // Your own games: shortcuts ticked in "Other games" join the Steam games, after the favorites.
 const OWN = { shortcuts: [
   { id: 'fifa', label: 'FIFA 23', icon: '🎮', cmd: 'C:\Games\FIFA 23\Launcher.exe' },

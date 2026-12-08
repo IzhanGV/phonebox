@@ -13,7 +13,7 @@ export const gameInitials = (name) => String(name || '?').split(/[\s:._–-]+/).
 export function gameCover(game) {
   const wrap = h('div', 'sl-cover', h('span', 'sl-initials', gameInitials(game.name)));
   const src = game.shortcut ? `${API}/shortcuts/icon?id=${encodeURIComponent(game.shortcut)}&upload=true`
-    : `${API}/steam/cover?id=${encodeURIComponent(game.id)}`;
+    : `${API}/steam/cover?id=${encodeURIComponent(game.id)}${game.custom ? '&v=' + encodeURIComponent(game.custom) : ''}`;
   if (game.cover) {
     const img = h('img');
     img.alt = '';
@@ -79,7 +79,7 @@ export function ownGames(ids, shortcuts) {
  */
 export function otherGames(found, own = []) {
   return (Array.isArray(found) ? found : []).filter((g) => g && typeof g.id === 'string' && g.id.startsWith('x:') && !twinOf(g, own))
-    .map((g) => ({ id: g.id, name: String(g.name || ''), source: String(g.source || ''), state: 'ready', progress: null, cover: g.cover === true, art: g.art === true }));
+    .map((g) => ({ id: g.id, name: String(g.name || ''), source: String(g.source || ''), state: 'ready', progress: null, cover: g.cover === true, art: g.art === true, logo: g.logo === true }));
 }
 
 /** The one of your own games that stands for a found game, or undefined: first one whose shortcut the agent names as
@@ -157,7 +157,7 @@ W['steam-library'] = {
       const running = data?.running === g.id;
       const isArmed = armed === g.id;
       const status = isArmed ? t('w.steamlib.tapAgain') : gameStatus(g, running);
-      const b = h('button', 'sl-tile' + (running ? ' running' : '') + (favShown.has(g.id) ? ' fav' : '') + (g.shortcut || (g.source && !g.art) ? ' own' : '') + (isArmed ? ' armed' : '') + (busy === g.id ? ' busy' : '')
+      const b = h('button', 'sl-tile' + (running ? ' running' : '') + (favShown.has(g.id) ? ' fav' : '') + (g.shortcut || (g.source && !g.art) ? ' own' : '') + (g.logo && !g.art ? ' logo' : '') + (isArmed ? ' armed' : '') + (busy === g.id ? ' busy' : '')
         + (g.state !== 'ready' ? ' sl-' + g.state : ''), gameCover(g),
         h('span', 'sl-name', g.name), status ? h('span', 'sl-status', status) : null);
       b.type = 'button';
@@ -186,7 +186,10 @@ W['steam-library'] = {
       // without Steam (not installed, not read yet, unreadable) your own games are still shown; the games found on this
       // computer outside Steam (other launchers, the drives) come after Steam's, except one that is already one of yours
       const others = otherGames(data?.others, own);
-      const steam = [...(data?.enabled && data?.found ? data.games : []), ...others];
+      // a picture you chose for a game stands for any other cover and fills its button
+      const covers = data?.covers || {};
+      const steam = [...(data?.enabled && data?.found ? data.games : []), ...others]
+        .map((g) => (covers[g.id] ? { ...g, cover: true, art: true, custom: String(covers[g.id]) } : g));
       const twins = foundTwins(data?.others, own);
       const games = pickGames(steam, o.favorites, o.onlyFavorites === true, limit, own, twins);
       favShown = new Set(favorites);
