@@ -602,7 +602,7 @@ const dcFocus = {
     const soundsPanel = (servers, sname) => {
       const c = sounds;
       if (!c) return [note(t('w.loading'))];
-      if (!c.ready) return [note(c.code === 'noCall' ? t('w.discord.soundsJoin') : c.code === 'unavailable' ? t('w.discord.soundsUnavailable')
+      if (!c.ready) return [note(c.code === 'noCall' ? t('w.discord.soundsJoin') : c.code === 'unavailable' ? t('w.discord.soundsUnavailable') + (c.error ? ': ' + c.error : '')
         : c.code === 'off' ? t('w.discord.turnOn') : c.error || t('panel.connecting'))];
       if (!c.sounds?.length) return [note(t('w.discord.soundsNone'))];
       // Discord's own sounds first, then each server's, the server you are in before the others
@@ -2498,7 +2498,7 @@ W.quotaring = {
       dial.style.setProperty('--qc', l.percent >= 95 ? 'var(--err)' : l.percent >= 80 ? 'var(--warn)' : 'var(--q)');
       dial.set(l.percent, Math.round(l.percent), '%', pace?.elapsed);
       label.textContent = `${st.logo} ${p.name} · ${quotaText(l.label)}`;
-      sub.textContent = fmtReset(l.resetsAt); // clock time in the phone's zone and language, then the time left
+      sub.textContent = fmtReset(l.resetsAt) || quotaText(l.resetDescription) || ''; // clock time in the phone's zone and language, then the time left
       sub.className = 'g-sub ' + (pace?.cls === 'over' ? 'hot' : '');
     };
     return { update(kind) { if (kind === 'tick' && Date.now() - last < 30_000) return; last = Date.now(); render(); } };

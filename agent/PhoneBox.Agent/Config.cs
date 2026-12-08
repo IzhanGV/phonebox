@@ -75,7 +75,7 @@ public sealed class AgentConfig
     public List<Shortcut> Shortcuts { get; set; } = [];
     public List<RuleConfig> Rules { get; set; } = [];
     public ChargeConfig Charge { get; set; } = new();
-    /// <summary>Per-phone settings when several phones use this agent: a name and which pages each one shows.</summary>
+    /// <summary>Per-phone settings when several phones use this agent: name, pages, home page, and screen-protection overrides.</summary>
     public List<PhoneConfig> Phones { get; set; } = [];
     /// <summary>iCalendar feeds for the Agenda widget; the URLs are secrets and never go to the phone.</summary>
     public List<CalendarSource> Calendars { get; set; } = [];
@@ -107,13 +107,18 @@ public sealed class AgentConfig
     public BambuConfig Bambu { get; set; } = new();
     /// <summary>OctoPrint printers on the local network (off by default). The phone gets their names and state, never their addresses or API keys.</summary>
     public OctoPrintConfig OctoPrint { get; set; } = new();
+    /// <summary>Websites checked with a plain GET for the Website status widget and the "a website is down" rule (off by default). The phone gets their names and results, never their addresses.</summary>
+    public WebsiteConfig Websites { get; set; } = new();
     /// <summary>The phone's microphone, played into a virtual audio cable (Windows; off by default).</summary>
     public PhoneMicConfig PhoneMic { get; set; } = new();
+
+    private PhoneConfig? PhoneFor(string? deviceId) =>
+        string.IsNullOrWhiteSpace(deviceId) ? null : Phones.FirstOrDefault(p => p.Id == deviceId);
 
     /// <summary>The pages a phone shows: its own selection (Settings › Phones), or all of them.</summary>
     public IEnumerable<PageConfig> PagesFor(string? deviceId)
     {
-        var ids = Phones.FirstOrDefault(p => p.Id == deviceId)?.Pages;
+        var ids = PhoneFor(deviceId)?.Pages;
         if (ids is not { Count: > 0 }) return Pages;
         var chosen = Pages.Where(p => ids.Contains(p.Id)).ToList();
         return chosen.Count > 0 ? chosen : Pages;
@@ -123,7 +128,7 @@ public sealed class AgentConfig
     /// otherwise, so a disabled one falls back to the global home page (the panel drops disabled pages before it looks).</summary>
     public string? HomePageFor(string? deviceId)
     {
-        var home = Phones.FirstOrDefault(p => p.Id == deviceId)?.HomePage;
+        var home = PhoneFor(deviceId)?.HomePage;
         return home is not null && PagesFor(deviceId).Any(p => p.Id == home && p.Enabled) ? home : null;
     }
 
@@ -136,19 +141,31 @@ public sealed class AgentConfig
     /// value loses its last digits as a JavaScript number, and two pictures could then share a cached URL.</param>
     /// <param name="standbyForPhone">Whether an ignored or unselected USB phone should use standby mode.</param>
     /// <param name="bridgeExists">Whether this computer has a phone bridge at all (null uses the platform default).</param>
+    /// <param name="pagePicture">A page's own uploaded picture revision by page id (null without one), sent as text like
+    /// <paramref name="wallpaperRev"/>; asked only for a page whose photo background uses its own picture.</param>
     public object ToPublic(string? deviceId = null, Func<Shortcut, (long? Rev, bool Upload)>? shortcutIcon = null,
-        long? wallpaperRev = null, bool standbyForPhone = false, bool? bridgeExists = null) => new
+        long? wallpaperRev = null, bool standbyForPhone = false, bool? bridgeExists = null,
+        Func<string, long?>? pagePicture = null, Func<string, long?>? soundRev = null) => new
     {
         weather = Weather,
         codexBar = CodexBar,
         night = Night,
-        display = Display.ForPhone(standbyForPhone && DeviceSerial is { Length: > 0 } serial && UsesUsbDevice(serial)),
+        display = Display.ForPhone(standbyForPhone && DeviceSerial is { Length: > 0 } serial && UsesUsbDevice(serial), PhoneFor(deviceId)),
         // this device's own home page (Settings › Phones), when it has one among the pages it shows
         homePage = HomePageFor(deviceId),
         wallpaperRev = wallpaperRev?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        soundRevs = soundRev is null ? null : new
+        {
+            finish = soundRev("finish")?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            approval = soundRev("approval")?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            notify = soundRev("notify")?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        },
         pages = PagesFor(deviceId).Select(p => new
         {
             p.Id, p.Title, p.Icon, p.Enabled, p.IdleSec, p.Appearance, p.PhotoBg, p.Upright, p.Popup, p.PopupSize, p.PopupCloseSec, p.Replaces, p.ShowWhen,
+            // the page's own picture (photo background "A picture for this page"): its revision goes in the address
+            pictureRev = p.PhotoBg is { Enabled: true, Source: PhotoBgConfig.ImageSource } && pagePicture?.Invoke(p.Id) is { } pictureRev
+                ? pictureRev.ToString(System.Globalization.CultureInfo.InvariantCulture) : null,
             widgets = (p.Widgets ?? []).Select(w => new
             {
                 w.Id, w.Type, w.X, w.Y, w.W, w.H, w.Appearance, w.Upright, w.LandscapeHidden,
@@ -156,8 +173,9 @@ public sealed class AgentConfig
                 options = StackWidgets.PublicOptions(w),
             }),
         }),
-        // cameras: only how often the Camera widget may ask for a picture; the addresses and names stay on this computer
-        cameras = Cameras.Sources.Select(c => new { c.Id, c.Fps }),
+        // cameras: only how often the Camera widget may ask for a picture, and whether it shows this computer's screen (the
+        // panel then marks it); the addresses and names stay on this computer
+        cameras = Cameras.Sources.Select(c => new { c.Id, c.Fps, screen = c.Kind == CameraFeeds.DesktopKind }),
         shortcuts = Shortcuts.Select(s =>
         {
             var pic = shortcutIcon?.Invoke(s);
@@ -221,6 +239,13 @@ public sealed class AgentConfig
     /// Ollama is not in the default provider list, so this stays false until someone picks it.
     /// </summary>
     public bool ShowOllamaQuota() => ShowProviderQuota("ollama");
+
+    /// <summary>
+    /// True when an enabled page (including enabled Smart Stack children) shows Vibe quotas: a Quotas or CodexBar
+    /// widget, or a Clock with its status line, whose providers include Vibe, or a Quota ring set to Vibe.
+    /// Vibe is in the default provider list, so this is on by default when a page shows it.
+    /// </summary>
+    public bool ShowVibeQuota() => ShowProviderQuota("vibe");
 
     private bool ShowProviderQuota(string id) => Widgets(enabledPagesOnly: true)
         .Any(w => w.Type switch
@@ -350,16 +375,23 @@ public sealed class DisplayConfig
     /// <summary>Seconds the computer may be absent before the hold is released. Debounces a host reboot and a
     /// network hiccup; the system's own screen-off timeout is what actually sleeps the display.</summary>
     public int StandbyGraceSec { get; set; } = 30;
-        /// <summary>
+    /// <summary>
     /// The display settings as the phone should see them. Standby only works with a phone named in Settings
     /// (deviceSerial), so without one the phone is told "off": the app must not release its keep-awake hold
-    /// when the agent will not write the matching system setting. The saved value is left alone.
+    /// when the agent will not write the matching system setting. Per-device burn-in overrides (Settings › Phones)
+    /// are applied here as well so mixed setups (for example an OLED phone and an LCD tablet) can differ without
+    /// changing the saved global values.
     /// </summary>
-    public DisplayConfig ForPhone(bool standbyForPhone)
+    public DisplayConfig ForPhone(bool standbyForPhone, PhoneConfig? phone = null)
     {
-        if (Standby == "off" || standbyForPhone) return this;
+        var clearStandby = Standby != "off" && !standbyForPhone;
+        var overrideIdleDim = phone?.IdleDimMin is { } dim && dim != IdleDimMin;
+        var overridePixelShift = phone?.PixelShift is { } shift && shift != PixelShift;
+        if (!clearStandby && !overrideIdleDim && !overridePixelShift) return this;
         var copy = (DisplayConfig)MemberwiseClone();
-        copy.Standby = "off";
+        if (clearStandby) copy.Standby = "off";
+        if (phone?.IdleDimMin is { } d) copy.IdleDimMin = d;
+        if (phone?.PixelShift is { } s) copy.PixelShift = s;
         return copy;
     }
     /// <summary>landscape, portrait or auto (follow the phone). In portrait the widgets are arranged automatically.</summary>
@@ -369,11 +401,14 @@ public sealed class DisplayConfig
     /// page holds more widgets. Off by default: turning it on changes how an arranged tablet looks.
     /// </summary>
     public bool TabletRows { get; set; }
-    /// <summary>default, amoled, midnight, warm, graphite, white, instrument or terminal.</summary>
+    /// <summary>default, amoled, midnight, warm, graphite, white, instrument, terminal or neumorphism.</summary>
     public string Theme { get; set; } = "default";
     /// <summary>Reduce motion and fast widget refreshes on e-ink displays.</summary>
     [JsonConverter(typeof(OptInBoolJsonConverter))]
     public bool EInk { get; set; }
+    public bool NoShadows { get; set; }
+    /// <summary>Widget surface fill as a percentage of the selected appearance's default opacity.</summary>
+    public int WidgetFill { get; set; } = 100;
     /// <summary>Accent colour (background glow, page dots), e.g. "#2dd4bf".</summary>
     public string Accent { get; set; } = "#2dd4bf";
     /// <summary>Tint the background with the album art's colour while music plays.</summary>
@@ -582,6 +617,15 @@ public sealed class VibeConfig
     /// <summary>Show each Vibe session's title on the phone. The title is the session name from Vibe, so it
     /// stays off the phone until you turn it on, like Pi's and Antigravity's.</summary>
     public bool ShareSessionTitles { get; set; }
+    /// <summary>Show Mistral Vibe permission prompts on the phone, answered through Vibe's local app server
+    /// (off by default, Settings › General; no file is written into the Vibe home). Only a JSON true turns it on:
+    /// a hand-edited 0, "no", null or object reads as off instead of failing the whole file.</summary>
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool PhoneApprovals { get; set; }
+    /// <summary>How long the phone may answer a Vibe prompt before it is left to Vibe's own terminal prompt.
+    /// A value that is not a number reads as 90 instead of failing the whole file.</summary>
+    [JsonConverter(typeof(VibeTimeoutSecJsonConverter))]
+    public int TimeoutSec { get; set; } = 90;
 }
 
 /// <summary>WorkBuddy: permission prompts reuse the Claude Code hook protocol (its own settings file),
@@ -590,6 +634,13 @@ public sealed class WorkBuddyConfig
 {
     /// <summary>Show WorkBuddy permission prompts on the phone (uses the Claude hook protocol).</summary>
     public bool PhoneApprovals { get; set; }
+    /// <summary>Answer WorkBuddy's Elicitation forms on the phone: the question text and the option
+    /// labels go out, the typed answer comes back, and no answer in time leaves the form to
+    /// WorkBuddy's own UI. The hook itself is not installed automatically (its settings entry's
+    /// shape is unknown), so this only matters once the hook is set up by hand. Off until you
+    /// turn it on, like Claude's answerQuestions.</summary>
+    [JsonConverter(typeof(OptInBoolJsonConverter))]
+    public bool AnswerElicitations { get; set; }
     /// <summary>Show WorkBuddy's live sessions on the AI sessions widget (off by default: sharing
     /// what you chat about is opt-in, like OpenCode's and Cursor's).</summary>
     public bool Sessions { get; set; }
@@ -711,7 +762,7 @@ public sealed class PageConfig
     public int? IdleSec { get; set; }
     /// <summary>Widgets on a 12-column grid: 6 rows on a phone, more on a tablet (up to <see cref="Catalog.MaxRows"/>).</summary>
     public List<WidgetConfig>? Widgets { get; set; }
-    /// <summary>A dimmed photo behind this page's widgets, using the Photo frame's folder; null = off.</summary>
+    /// <summary>A dimmed photo behind this page's widgets, from the Photo frame's source or the page's own picture; null = off.</summary>
     public PhotoBgConfig? PhotoBg { get; set; }
     /// <summary>
     /// True when the page has its own upright layout, arranged in Settings › Pages › Upright: held upright, each
@@ -740,14 +791,29 @@ public sealed class PageConfig
 }
 
 /// <summary>
-/// A dimmed photo behind one page's widgets, from the Photo frame's folder (Settings › General › Photo frame).
-/// Only what the panel draws goes to the phone: whether it is on and how dark; the folder stays on this computer.
+/// A dimmed photo behind one page's widgets: the Photo frame's pictures (Settings › General › Photo frame), changing
+/// every minute, or one picture uploaded for this page only (<see cref="PagePictures"/>).
+/// Only what the panel draws goes to the phone: whether it is on, which source and how dark; the folder stays on this computer.
 /// </summary>
 public sealed class PhotoBgConfig
 {
+    public const string PhotosSource = "photos";
+    public const string ImageSource = "image";
+
     public bool Enabled { get; set; }
     /// <summary>How dark the photo is, 0–90 % (45 when unset), like the wallpaper's dim.</summary>
     public int Dim { get; set; } = 45;
+    /// <summary>How much the photo is blurred, 0–20 px (none when unset), like the wallpaper's blur.</summary>
+    public int Blur { get; set; }
+    /// <summary>"photos" (the Photo frame's pictures, the default) or "image" (this page's own uploaded picture).</summary>
+    public string Source { get; set; } = PhotosSource;
+    /// <summary>Which part of the page's own picture is shown: from its left (0) to its right edge (100), in percent of
+    /// what doesn't fit on the page. The uploaded picture itself is never cut.</summary>
+    public double CropX { get; set; } = 50;
+    /// <summary>The same from the picture's top (0) to its bottom edge (100).</summary>
+    public double CropY { get; set; } = 50;
+    /// <summary>How far the page's own picture is zoomed in, 100–400 % (100: as large as it takes to fill the page).</summary>
+    public double CropZoom { get; set; } = 100;
 }
 
 public sealed class WidgetConfig
@@ -847,7 +913,7 @@ public sealed class RuleConfig
     public bool Sound { get; set; }
 
     public static readonly string[] Triggers = ["session-waiting", "session-busy", "media-playing", "process-running", "app-in-front", "mic-in-use", "camera-in-use", "obs-live", "calendar-event", "calendar-soon",
-        "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "idle", "time", "push", "quota-above", "review-requested", "ci-failed", "battery-low", "ping-high", "always",
+        "cpu-above", "cpu-temp-above", "phone-battery-temp-above", "idle", "time", "push", "quota-above", "review-requested", "ci-failed", "battery-low", "ping-high", "website-down", "always",
         "window-title", "fullscreen", "audio-output", "mic-muted", "discord-voice", "media-title", "ram-above", "gpu-above", "gpu-temp-above", "phone-battery-below"];
     public static readonly string[] Actions = ["goto", "notify", "push", "shortcut", "night", "layout", "rest", "open-app"];
 }
@@ -1007,6 +1073,10 @@ public sealed class PhoneConfig
     public List<string>? Pages { get; set; }
     /// <summary>The page this device returns to (idle return, home button); null = the global home page.</summary>
     public string? HomePage { get; set; }
+    /// <summary>Per-device override for <see cref="DisplayConfig.IdleDimMin"/> (0–1440, 0 = never); null = follow the global setting.</summary>
+    public int? IdleDimMin { get; set; }
+    /// <summary>Per-device override for <see cref="DisplayConfig.PixelShift"/>; null = follow the global setting.</summary>
+    public bool? PixelShift { get; set; }
 }
 
 public sealed class FeedSource
@@ -1219,7 +1289,7 @@ public sealed partial class ConfigStore(string path)
             if (AppConsole.Validate(p) is { } consoleError) return consoleError;
         if (cfg.Cameras.Sources.Count > CameraFeeds.MaxCameras) return $"There are more than {CameraFeeds.MaxCameras} cameras";
         foreach (var cam in cfg.Cameras.Sources)
-            if (!CameraFeeds.ValidUrl(cam.Url))
+            if (cam.Kind != CameraFeeds.DesktopKind && !CameraFeeds.ValidUrl(cam.Url))
                 return $"Camera '{(cam.Name.Length > 0 ? cam.Name : "(no name)")}': the address must start with rtsp:// or rtsps://";
         if (cfg.Weather.Lat is < -90 or > 90 || cfg.Weather.Lon is < -180 or > 180) return "Invalid weather location";
         if (!HhMm().IsMatch(cfg.Night.Start ?? "") || !HhMm().IsMatch(cfg.Night.End ?? "")) return "Night mode times must be in HH:MM format";
@@ -1252,9 +1322,9 @@ public sealed partial class ConfigStore(string path)
         c.Weather.Unit = WeatherUnitJsonConverter.Normalize(c.Weather.Unit);
         c.Weather.Model = WeatherModelJsonConverter.Normalize(c.Weather.Model);
         c.CodexBar ??= new();
-        // The same ids as the checkboxes in settings.html (cb_claude, cb_codex, cb_antigravity, cb_grok, cb_ollama,
+        // The same ids as the checkboxes in settings.html (cb_claude, cb_codex, cb_antigravity, cb_grok, cb_ollama, cb_vibe,
         // cb_opencode). OpenCode's quota comes from CodexBar (codexbar usage --provider opencode) (#1295).
-        c.CodexBar.Providers = (c.CodexBar.Providers ?? []).Where(p => p is "claude" or "codex" or "antigravity" or "grok" or "ollama" or "opencode").Distinct().ToArray();
+        c.CodexBar.Providers = (c.CodexBar.Providers ?? []).Where(p => p is "claude" or "codex" or "antigravity" or "grok" or "ollama" or "vibe" or "opencode").Distinct().ToArray();
         c.CodexBar.PageSize = Math.Clamp(c.CodexBar.PageSize, 0, 6);
         c.CodexBar.RotateInterval = Math.Clamp(c.CodexBar.RotateInterval, 2, 300);
         c.Night ??= new();
@@ -1280,7 +1350,8 @@ public sealed partial class ConfigStore(string path)
         c.WorkBuddy.TimeoutSec = Math.Clamp(c.WorkBuddy.TimeoutSec, 10, 3600);
         c.Display ??= new();
         c.Display.Appearance?.Normalize();
-        c.Display.Theme = c.Display.Theme is "amoled" or "midnight" or "warm" or "graphite" or "white" or "instrument" or "terminal" ? c.Display.Theme : "default";
+        c.Display.WidgetFill = Math.Clamp(c.Display.WidgetFill, 0, 100);
+        c.Display.Theme = c.Display.Theme is "amoled" or "midnight" or "warm" or "graphite" or "white" or "instrument" or "terminal" or "neumorphism" ? c.Display.Theme : "default";
         c.Display.Hour12 = Hour12JsonConverter.Normalize(c.Display.Hour12);
         c.Display.WeekStart = c.Display.WeekStart is "auto" or "sunday" ? c.Display.WeekStart : "monday";
         c.Display.PageBar = c.Display.PageBar is "dots" or "auto" or "bar" or "hidden" ? c.Display.PageBar : "dots";
@@ -1328,12 +1399,14 @@ public sealed partial class ConfigStore(string path)
         c.Pi ??= new();
         c.GentleShell ??= new();
         c.Antigravity ??= new();
+        c.Vibe ??= new(); // a hand-edited "vibe": null must not break the Vibe monitors
         c.OpenCode ??= new();
         c.Bridge ??= new(); // a hand-edited "bridge": null must not break /api/config or the clipboard poll
         c.LlamaSwap ??= new();
         c.LlamaSwap.Url = NormalizeLlamaSwapUrl(c.LlamaSwap.Url);
         c.LlamaSwap.RefreshSeconds = Math.Clamp(c.LlamaSwap.RefreshSeconds, 10, 3600);
         c.OpenCode.TimeoutSec = Math.Clamp(c.OpenCode.TimeoutSec, 10, 3600);
+        c.Vibe.TimeoutSec = Math.Clamp(c.Vibe.TimeoutSec, 10, 3600);
         c.OpenCode.AlwaysCountdownSec = Math.Clamp(c.OpenCode.AlwaysCountdownSec, 0, 60);
         c.WorkBuddy.AlwaysCountdownSec = Math.Clamp(c.WorkBuddy.AlwaysCountdownSec, 0, 60);
         if (string.IsNullOrWhiteSpace(c.Updates.Repo)) c.Updates.Repo = "IzhanGV/phonebox";
@@ -1427,6 +1500,7 @@ public sealed partial class ConfigStore(string path)
             ph.Pages = ph.Pages?.Where(id => !string.IsNullOrWhiteSpace(id)).Select(PageId).Distinct().ToList();
             if (ph.Pages is { Count: 0 }) ph.Pages = null;
             ph.HomePage = string.IsNullOrWhiteSpace(ph.HomePage) ? null : PageId(ph.HomePage).Trim();
+            if (ph.IdleDimMin is { } dim) ph.IdleDimMin = Math.Clamp(dim, 0, 1440);
         }
         c.Ping ??= new();
         c.Ping.Adapters = (c.Ping.Adapters ?? []).Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Take(16).ToList();
@@ -1435,6 +1509,7 @@ public sealed partial class ConfigStore(string path)
         c.Klipper = KlipperConfig.Normalized(c.Klipper);
         c.Bambu = BambuConfig.Normalized(c.Bambu);
         c.OctoPrint = OctoPrintConfig.Normalized(c.OctoPrint);
+        c.Websites = WebsiteConfig.Normalized(c.Websites);
         c.PhoneMic ??= new();
         var mic = c.PhoneMic;
         if (!ScrcpyAudio.MicSources.Contains(mic.Source)) mic.Source = "mic-camcorder";
@@ -1497,14 +1572,20 @@ public sealed partial class ConfigStore(string path)
         }
         c.Cameras ??= new();
         c.Cameras.Ffmpeg = (c.Cameras.Ffmpeg ?? "").Trim() is { Length: > 1024 } longFfmpeg ? longFfmpeg[..1024] : (c.Cameras.Ffmpeg ?? "").Trim();
-        // a row left empty in the editor is dropped; ids are random and kept, so widgets keep pointing at the same camera
-        c.Cameras.Sources = (c.Cameras.Sources ?? []).Where(x => x is not null && !string.IsNullOrWhiteSpace(x.Url)).Take(100).ToList();
+        // a row left empty in the editor is dropped; ids are random and kept, so widgets keep pointing at the same camera.
+        // The screen has no address, and there is one screen: a second row for it is dropped
+        var screens = 0;
+        c.Cameras.Sources = (c.Cameras.Sources ?? []).Where(x => x is not null
+            && (x.Kind?.Trim() == CameraFeeds.DesktopKind ? screens++ == 0 : !string.IsNullOrWhiteSpace(x.Url))).Take(100).ToList();
         var cameraIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var cam in c.Cameras.Sources)
         {
             var n = cam.Name?.Trim() ?? "";
             cam.Name = n.Length > 60 ? n[..60] : n;
-            cam.Url = cam.Url.Trim() is { Length: > 2048 } longUrl ? longUrl[..2048] : cam.Url.Trim();
+            cam.Kind = cam.Kind?.Trim() == CameraFeeds.DesktopKind ? CameraFeeds.DesktopKind : CameraFeeds.RtspKind;
+            // nothing from the settings reaches ffmpeg as the screen's input (see CameraFeeds.Arguments)
+            if (cam.Kind == CameraFeeds.DesktopKind) cam.Url = "";
+            cam.Url = (cam.Url ?? "").Trim() is { Length: > 2048 } longUrl ? longUrl[..2048] : (cam.Url ?? "").Trim();
             cam.Transport = string.Equals(cam.Transport?.Trim(), "udp", StringComparison.OrdinalIgnoreCase) ? "udp" : "tcp";
             cam.Fps = cam.Fps is >= 1 and <= CameraFeeds.MaxFps ? cam.Fps : CameraFeeds.DefaultFps;
             var id = (cam.Id ?? "").Trim().ToLowerInvariant();
@@ -1591,8 +1672,19 @@ public sealed partial class ConfigStore(string path)
             if (p.IdleSec is { } idleSec) p.IdleSec = Math.Clamp(idleSec, 0, 86400);
             if (p.PopupSize is not ("large" or "medium")) p.PopupSize = null;
             p.PopupCloseSec = p.PopupCloseSec is > 0 and { } closeSec ? Math.Min(closeSec, 3600) : null;
-            // a photo background is off unless enabled; its dim is a percentage like the wallpaper's
-            if (p.PhotoBg is { } photoBg) { photoBg.Dim = Math.Clamp(photoBg.Dim, 0, 90); if (!photoBg.Enabled) p.PhotoBg = null; }
+            // a photo background is off unless enabled; its dim and blur are bounded like the wallpaper's, its crop
+            // stays inside the picture, and an unknown source reads as the Photo frame's pictures
+            if (p.PhotoBg is { } photoBg)
+            {
+                photoBg.Dim = Math.Clamp(photoBg.Dim, 0, 90);
+                photoBg.Blur = Math.Clamp(photoBg.Blur, 0, 20);
+                photoBg.CropX = Math.Clamp(photoBg.CropX, 0, 100);
+                photoBg.CropY = Math.Clamp(photoBg.CropY, 0, 100);
+                photoBg.CropZoom = Math.Clamp(photoBg.CropZoom, 100, 400);
+                photoBg.Source = photoBg.Source == PhotoBgConfig.ImageSource ? PhotoBgConfig.ImageSource : PhotoBgConfig.PhotosSource;
+                // turned off, a page's own picture keeps its choice (its picture stays on disk), so turning it on brings it back
+                if (!photoBg.Enabled && photoBg.Source != PhotoBgConfig.ImageSource) p.PhotoBg = null;
+            }
             var originalId = p.Id;
             p.Id = reservedPages.TryGetValue(p, out var reservedPage)
                 ? reservedPage : UniqueLayoutId(LayoutId(tpl?.Id ?? p.Title, "page"), pageIds);
@@ -1658,6 +1750,10 @@ public sealed partial class ConfigStore(string path)
     }
 
     private static string LayoutId(string text, string fallback) => Slug(text) is { Length: > 0 } id ? id : fallback;
+
+    /// <summary>The id a page sent with an explicit id is saved under (before a "-2" for a duplicate), or "" when it
+    /// has none of its own.</summary>
+    internal static string ExplicitPageId(string? id) => string.IsNullOrWhiteSpace(id) ? "" : Slug(id);
 
     private static string UniqueLayoutId(string id, HashSet<string> used)
     {
@@ -1965,7 +2061,7 @@ internal sealed class AlwaysCountdownSecJsonConverter : JsonConverter<int>
 public sealed class CodexBarConfig
 {
     // Ollama is left out: it needs an API key and asks an online service, so it is ticked by hand.
-    public string[] Providers { get; set; } = ["claude", "codex", "antigravity", "grok"];
+    public string[] Providers { get; set; } = ["claude", "codex", "antigravity", "grok", "vibe"];
     public bool Rotate { get; set; } = true;
     public int PageSize { get; set; } = 2;
     public int RotateInterval { get; set; } = 8;
@@ -2048,12 +2144,32 @@ internal sealed class OptInBoolJsonConverter : JsonConverter<bool>
     public override bool Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         if (reader.TokenType == JsonTokenType.True) return true;
-        reader.Skip();
+        // TrySkip, not Skip: read from a stream, the reader's block is final only for the last buffer, and Skip throws on
+        // any other block, even for a plain false. The serializer has the whole value buffered for a converter, so
+        // TrySkip always gets past it.
+        reader.TrySkip();
         return false;
     }
 
     public override void Write(Utf8JsonWriter writer, bool value, JsonSerializerOptions options) =>
         writer.WriteBooleanValue(value);
+}
+
+/// <summary>Vibe's prompt timeout: a hand-edited null, string or object reads as the default 90, so the rest
+/// of the file (phone approvals turned off, say) still loads; Normalize clamps the number to 10–3600.</summary>
+internal sealed class VibeTimeoutSecJsonConverter : JsonConverter<int>
+{
+    public override bool HandleNull => true;
+
+    public override int Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out var d) && double.IsFinite(d))
+            return (int)Math.Clamp(Math.Round(d), 0, 3600);
+        reader.Skip();
+        return 90;
+    }
+
+    public override void Write(Utf8JsonWriter writer, int value, JsonSerializerOptions options) => writer.WriteNumberValue(value);
 }
 
 /// <summary>Reads an enum from a string ("compact") or a number, and falls back to the default

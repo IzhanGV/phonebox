@@ -30,7 +30,7 @@ public sealed record OtherGame(string Id, string Name, string Source, bool Cover
 public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> log, GameCovers? covers = null)
 {
     /// <summary>A found game and how it starts: a launcher's own address (Epic, Ubisoft), or its program in its folder.</summary>
-    internal sealed record Found(string Id, string Name, string Source, string Dir, string? Exe, string? Url, Starter? Start = null);
+    internal sealed record Found(string Id, string Name, string Source, string Dir, string? Exe, string? Url, Starter? Start = null, bool Picked = false);
 
     /// <summary>How often the launchers' records are read again (the registry and Epic's manifests: quick).</summary>
     internal const int RescanMs = 10 * 60_000;
@@ -58,6 +58,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
     private long _drivesAt = -(1L << 40);
     private long _retryAt = -(1L << 40); // after a look failed: not tried again before this
     private List<Found> _lastLaunchers = []; // the launchers' games of the last look that could read them
+    private string _chosen = ""; // the folders chosen in the widgets, one per line, as last seen
     private long? _firstDeadline; // when the requests made during the first look stop waiting for it
     private int _looks;
 
@@ -129,8 +130,11 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         if (!Wanted()) return [];
         Task running;
         long wait;
+        var chosen = string.Join('\n', ChosenFolders(config.Get()));
         lock (_gate)
         {
+            // another folder chosen: looked through now, not in ten minutes
+            if (chosen != _chosen) { _chosen = chosen; _scannedAt = _retryAt = -(1L << 40); }
             if (Clock() - _scannedAt < RescanMs || Clock() < _retryAt) return _found;
             running = _scanning ??= Task.Run(Refresh);
             _firstDeadline ??= Environment.TickCount64 + FirstWaitMs;
@@ -146,6 +150,8 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         List<Found>? found = null;
         var launchersFailed = false;
         Dictionary<string, string[]> names = [];
+        string chosen;
+        lock (_gate) chosen = _chosen;
         try
         {
             // the drives are walked again only once an hour; the launchers' records every time
@@ -177,7 +183,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
                 launchersFailed = true;
                 lock (_gate) launchers = _lastLaunchers;
             }
-            found = WithShortcuts(Scan(launchers, drives), ReadLinks());
+            found = WithShortcuts(Scan(launchers, FromChosen(chosen.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Concat(drives)), ReadLinks());
             // the publisher's name for the game, carried by its program ("Grand Theft Auto IV" in a folder "GTA 4 LCPDFR")
             if (covers is not null)
                 foreach (var g in found) names[g.Id] = GameCovers.NamesOf(g.Name, g.Source == "epic" ? null : GameCovers.ProductName(g.Exe));
@@ -186,7 +192,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         lock (_gate)
         {
             if (found is not null) { _found = found; _names = names; }
-            if (found is not null && !launchersFailed) _scannedAt = Clock();
+            if (found is not null && !launchersFailed) { if (chosen == _chosen) _scannedAt = Clock(); } // else: chosen meanwhile
             else _retryAt = Clock() + RetryMs;
             _scanning = null;
             _looks++;
@@ -215,6 +221,51 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
             list.Add(g);
         }
         return list;
+    }
+
+    // ------------------------------------------------------------------ games in the folders chosen in a widget
+
+    /// <summary>The folders of the "Folders with your games" option of the library widgets on enabled pages.</summary>
+    internal static List<string> ChosenFolders(AgentConfig config) => config.Widgets(enabledPagesOnly: true)
+        .Where(w => w.Type == "steam-library")
+        .SelectMany(w => w.Opt("folders") is { ValueKind: JsonValueKind.Array } a
+            ? a.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!.Trim().Trim('"')).ToList()
+            : [])
+        .Where(f => f.Length > 0 && !f.Contains('\n')).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
+
+    /// <summary>
+    /// The games in folders the user chose: each folder inside is a game when it has a program (no game signs asked),
+    /// as is a chosen folder that is itself one game. A chosen folder passes <see cref="Usable"/> like any other.
+    /// </summary>
+    internal static IEnumerable<Found> FromChosen(IEnumerable<string> folders, Func<string, bool>? isLink = null)
+    {
+        foreach (var folder in folders)
+        {
+            if (!Usable(folder, isLink)) continue;
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            var disk = new Budget(MaxFoldersPerDrive);
+            var own = Entries(() => Directory.EnumerateFiles(root, "*.exe", Walk), MaxFilesPerGame).Any(f => !NotTheGame(f));
+            if (own && Game(root, new Budget(MaxFoldersPerGame, disk)) is { } one
+                && LooksLikeAGame(root, Path.GetDirectoryName(one.Exe!)!, new Budget(MaxFoldersPerGame, disk)))
+            {
+                yield return one with { Picked = true };
+                continue;
+            }
+            var any = false;
+            foreach (var sub in Folders(root, MaxGamesPerFolder))
+            {
+                if (disk.Spent) break;
+                // "Epic Games" or "GOG Games" inside the chosen folder holds games rather than being one
+                var inside = Holders.Contains(Path.GetFileName(sub)) ? Folders(sub, MaxGamesPerFolder) : [sub];
+                foreach (var dir in inside)
+                    if (!NotGames.Contains(Path.GetFileName(dir)) && Game(dir, new Budget(MaxFoldersPerGame, disk)) is { } g)
+                    {
+                        any = true;
+                        yield return g with { Picked = true };
+                    }
+            }
+            if (!any && own && Game(root) is { } single) yield return single with { Picked = true };
+        }
     }
 
     // ------------------------------------------------------------------ games on the drives, with no folder listed
@@ -803,6 +854,10 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
         // when it is still a program (a launcher's record could name any file) that no other account could have put
         // there (see Unsafe): the shell starts it so a game that asks for administrator rights still gets the prompt
         string? exe = null;
+        // a game of a folder the user chose, with the widget's "trustFolders" on: only the rules about other accounts are
+        // waived, never the ones about links or a program that is gone
+        bool Waived(string reason) => g.Picked && reason is "can be changed by other accounts" or "is owned by another account"
+            && PanelWidgets.Find(config.Get(), deviceId, widget, "steam-library")?.Bool("trustFolders") == true;
         if (g.Url is null && g.Start is { } start)
         {
             // another program starts it: the game's folder must still be there, and that program pass its own check
@@ -811,7 +866,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
             // a launcher's program with a publisher named must carry its signature; a shortcut's program passes the permissions
             // check, or is signed (a signed program cannot be altered without breaking the signature)
             var why = start.SignedBy is { } who ? (SignedBy(program, who) ? null : "is not signed by " + who)
-                : Unsafe(home, program) is { } open && !SignedBy(program, "") ? open : null;
+                : Unsafe(home, program) is { } open && !Waived(open) && !SignedBy(program, "") ? open : null;
             if (why is not null)
             {
                 log.LogWarning("not starting {Name} from the phone: its launcher {Why}", g.Name, why);
@@ -829,6 +884,7 @@ public sealed partial class OtherGames(ConfigStore config, ILogger<OtherGames> l
             switch (Unsafe(g.Dir, g.Exe))
             {
                 case null: exe = Path.GetFullPath(g.Exe); break;
+                case var open when Waived(open): exe = Path.GetFullPath(g.Exe); break;
                 case "missing": return new("notinstalled", "That game is not installed");
                 case var why:
                     log.LogWarning("not starting {Name} from the phone: its program {Why}", g.Name, why);

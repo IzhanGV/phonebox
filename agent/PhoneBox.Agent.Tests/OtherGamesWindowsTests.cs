@@ -53,6 +53,19 @@ public class OtherGamesWindowsTests : IDisposable
     }
 
     [Fact]
+    public void EveryProgramFolderInAChosenFolderIsAGame()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Make("mine/Racer/racer.exe");
+        Make("mine/Epic Games/Farm/farm.exe");
+        Make("mine/notes/readme.txt");
+        Make("lone/lone.exe");
+        var games = OtherGames.FromChosen([Path.Combine(_dir, "mine"), Path.Combine(_dir, "lone"), Path.Combine(_dir, "gone")]).ToList();
+        Assert.Equal(["Farm", "lone", "Racer"], games.Select(g => g.Name).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.All(games, g => Assert.True(g.Picked));
+    }
+
+    [Fact]
     public void WhatIsInAFolderCalledGamesNeedsNoSign()
     {
         Make("juegos/Frame/Downloaded/Public/Frame.exe");
