@@ -1,7 +1,4 @@
 using System.Diagnostics;
-#if WINDOWS
-using System.Runtime.InteropServices;
-#endif
 using System.Text.Json;
 
 namespace PhoneBox.Agent;
@@ -16,7 +13,7 @@ namespace PhoneBox.Agent;
 public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonitor sessions, MediaMonitor media, SystemMonitor system,
     PrivacyMonitor privacy, CalendarMonitor calendar, ObsMonitor obs, QuotaMonitor quotas, GitHubMonitor github, BatteryMonitor batteries,
     PingMonitor ping, AudioControl audio, ILogger<RuleEngine> log,
-    DiscordMonitor? discord = null, ControlDeck? deck = null, AppCatalog? apps = null, WebsiteMonitor? websites = null) : BackgroundService
+    DiscordMonitor? discord = null, ControlDeck? deck = null, AppCatalog? apps = null, WebsiteMonitor? websites = null, TrelloMonitor? trello = null) : BackgroundService
 {
     /// <summary>CPU spikes are normal; the CPU rule waits this long unless the rule sets its own "for" time.</summary>
     private const int CpuSustainSec = 15;
@@ -400,6 +397,13 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 if (p.Ms is null || p.LossPct >= 50) return (true, $"{p.Host} unreachable");
                 return p.Ms >= limit ? (true, $"{p.Host} {p.Ms:0} ms") : (false, "");
             }
+            case "trello-due":
+            {
+                // not done and due before the end of today, overdue ones included; names are part of a board's name. The
+                // number only: the detail is logged and can be pushed, and a card's title stays out of both
+                var due = trello?.Due(names) ?? [];
+                return due.Count == 0 ? (false, "") : (true, due.Count > 1 ? $"{due.Count} Trello cards due" : "1 Trello card due");
+            }
             case "website-down":
             {
                 // the name only: the address stays on this computer
@@ -410,12 +414,12 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
                 return (true, "");
             case "window-title":
             {
-                var title = FrontWindow()?.Title;
+                var title = WindowInFront()?.Title;
                 return title is not null && names.Any(n => title.Contains(n, StringComparison.OrdinalIgnoreCase)) ? (true, title) : (false, "");
             }
             case "fullscreen":
             {
-                if (FrontWindow() is not { Fullscreen: true } window) return (false, "");
+                if (WindowInFront() is not { Fullscreen: true } window) return (false, "");
                 var app = FrontApp() ?? "";
                 var named = names.Length == 0 || names.Any(n => app.Contains(n, StringComparison.OrdinalIgnoreCase) || window.Title.Contains(n, StringComparison.OrdinalIgnoreCase));
                 return named ? (true, app.Length > 0 ? app : window.Title) : (false, "");
@@ -605,11 +609,11 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     /// The title of the window in front and whether it covers its whole screen: Windows, and Linux under X11 (xdotool and
     /// xprop). Under Wayland and on macOS it cannot be told, so the rules that need it stay off.
     /// </summary>
-    private (string Title, bool Fullscreen)? FrontWindow()
+    private (string Title, bool Fullscreen)? WindowInFront()
     {
         if (WindowProbe is not null) return WindowProbe();
 #if WINDOWS
-        var hwnd = GetForegroundWindow();
+        var hwnd = FrontWindow.GetForegroundWindow();
         if (hwnd == 0) return null;
         var name = new System.Text.StringBuilder(256);
         GetClassName(hwnd, name, name.Capacity);
@@ -670,15 +674,7 @@ public sealed class RuleEngine(ConfigStore config, PushStore push, SessionMonito
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, System.Text.StringBuilder text, int max);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
 
-    private static string? FrontAppOs()
-    {
-        var hwnd = GetForegroundWindow();
-        if (hwnd == 0 || GetWindowThreadProcessId(hwnd, out var pid) == 0) return null;
-        try { using var p = Process.GetProcessById((int)pid); return p.ProcessName; } catch { return null; }
-    }
-
-    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+    private static string? FrontAppOs() => FrontWindow.Current()?.Process;
 #else
     /// <summary>KDE Plasma under Wayland: KWin reports the window in front. Made on an ask; while this isn't (yet) such a
     /// session it is looked for again every 30 s, since an agent started at login can see the session only later.</summary>
