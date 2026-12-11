@@ -1,4 +1,7 @@
 using System.Diagnostics;
+#if WINDOWS
+using System.Runtime.InteropServices;
+#endif
 using System.Text.Json;
 
 namespace PhoneBox.Agent;
