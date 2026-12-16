@@ -1,7 +1,7 @@
-import { $, API, D, LEVEL_COLOR, alarmWake, isWorkBuddyApproval, approvals, lightOf, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, bridge, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, whiteChartDash, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, swapGb, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, gotoPageRef, tapPlayPause, endPlayHold, seekMedia } from '../main.js';
+import { $, API, D, LEVEL_COLOR, alarmWake, isWorkBuddyApproval, approvals, lightOf, phoneMediaArt, phoneMediaControl, phoneMediaPlayers, phoneMediaPlayerIcon, selectPhoneMediaPlayer, openPhoneMediaPlayer, phoneAudio, phoneMute, phoneVolume, resolveMedia, setMediaChoice, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, bridge, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, whiteChartDash, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, swapGb, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, mainCount, gotoPageRef, tapPlayPause, endPlayHold, seekMedia } from '../main.js';
 import { W } from '../registry.js';
 import { weekStartDay } from './time.js';
-import { invalidateDeckState } from './controls.js';
+import { invalidateDeckState, deckState, listenToggleButton } from './controls.js';
 import { parseWidgets } from './stack.js';
 import { every } from './helpers.js';
 
@@ -87,6 +87,7 @@ W.clock = {
     const date = o.date !== false ? h('div', 'date') : null;
     const wx = o.weather !== false ? wxBlock() : null;
     box.classList.toggle('clock-centered', o.align === 'center');
+    box.classList.toggle('no-colon-blink', o.blinkColon === false);
     box.append(status || '', h('div', 'clock', hh, colon, mm, ss, ap), date || '', wx || '');
     box.style.setProperty('--tf', (0.84 - (status ? 0.1 : 0) - (date ? 0.11 : 0) - (wx ? 0.2 : 0)).toFixed(2));
     return {
@@ -101,8 +102,9 @@ W.clock = {
           mm.textContent = pad(now.getMinutes());
           ss.textContent = cfg.display?.showSeconds === false ? '' : pad(now.getSeconds());
           // the colon blinks once a second from here, not from a CSS animation: a running animation makes the browser draw a frame
-          // on every display refresh (120 a second on some phones) for something that changes once a second
-          colon.classList.toggle('dim', now.getSeconds() % 2 === 1);
+          // on every display refresh (120 a second on some phones) for something that changes once a second.
+          // Blinking colon off leaves it steady; no-colon-blink also stops the Terminal theme's animation
+          colon.classList.toggle('dim', o.blinkColon !== false && now.getSeconds() % 2 === 1);
           if (date) date.textContent = now.toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' });
           if (status && now.getSeconds() % 30 === 0) renderStatus(status, o); // battery
         } else if (kind === 'weather') wx?.update();
@@ -126,7 +128,9 @@ W.forecast = {
   create(box, { o }) {
     const daily = o.mode === 'daily';
     const row = h('div', 'fc');
-    box.append(h('div', 'w-title', en(daily ? '7-day forecast' : 'Next hours'), h('span', 'w-sub', '')), row);
+    const title = h('div', 'w-title', en(daily ? '7-day forecast' : 'Next hours'), h('span', 'w-sub', ''));
+    let shownTitle = daily ? '7-day forecast' : 'Next hours';
+    box.append(title, row);
     return {
       update() {
         const w = D.weather;
@@ -162,6 +166,9 @@ W.forecast = {
           }
         }
         row.replaceChildren(...cells);
+        // a narrow widget (or a model with a shorter forecast) shows fewer than 7 days: the title must not promise 7
+        const want = !daily ? 'Next hours' : cells.length >= 7 ? '7-day forecast' : 'Forecast';
+        if (want !== shownTitle) { shownTitle = want; title.firstChild.replaceWith(en(want)); }
       },
     };
   },
@@ -215,26 +222,19 @@ function holdDrag(el, { start, move, end, cancel, instant = false }) {
 
 W.media = {
   needs: ['state', 'fast', 'media'], // 'media': the agent reads the players every second while this is on screen
-  create(box, { o }) {
+  create(box, { o, page, w }) {
     box.innerHTML = mediaHtml();
     box.classList.toggle('media-centered', o.align === 'center');
     box.classList.toggle('media-artwork-fit', o.artworkFit === 'fit');
+    box.classList.toggle('media-no-volume', o.showVolume === false); // the volume row and its mute button stay out
     const q = (s) => box.querySelector(s);
-    // option "skip": jump back or ahead in whatever plays (a video as much as a song), when the player can seek
-    const skips = o.skip === true ? [-30, -10, 10, 30].map((sec) => {
-      const b = h('button', 'm-skip-b', (sec < 0 ? '−' : '+') + Math.abs(sec));
-      b.dataset.skip = sec;
-      b.disabled = true;
-      b.setAttribute('aria-label', (sec < 0 ? '−' : '+') + Math.abs(sec) + ' s');
-      return b;
-    }) : [];
-    if (skips.length) {
-      box.classList.add('has-skip');
-      const row = h('div', 'm-skip', ...skips);
-      row.dir = 'ltr';
-      box.insertBefore(row, q('.m-controls'));
-    }
+    // the old option "skip" is the same buttons as "skipButtons" (#945)
     const perApp = o.volume === true; // the app's own volume only when this widget opts in (off by default: master volume)
+    const source = ['auto', 'auto-phone', 'phone', 'pc'].includes(o.source) ? o.source : 'auto';
+    box.classList.toggle('phone-song', source === 'phone');
+    const widgetKey = page?.id && w?.id ? `${page.id}/${w.id}` : '';
+    const resolved = () => resolveMedia(source, widgetKey);
+    const current = () => resolved().media;
     const img = q('.art'), vol = q('.volr');
     const sourceIcon = q('.m-source-icon');
     const sourceIcons = {
@@ -242,20 +242,26 @@ W.media = {
       'YouTube Music': '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#ff0033"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="#fff" stroke-width="1.4"/><path d="m10 8.5 5.5 3.5-5.5 3.5z" fill="#fff"/></svg>',
       'Internet Radio': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.2 6.8 18.5 2a1 1 0 0 1 .7 1.9L10.8 7H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h2.2zm1.8 5.2a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm6 1.5v1.8h4v-1.8h-4zm0 3.2v1.8h4v-1.8h-4z" fill="#38bdf8"/></svg>',
     };
-    let artId = -1, volTimer = 0, volumeRelease = 0, stateGen = 0;
-    img.addEventListener('load', () => { img.classList.add('on'); setArtColor(averageColor(img)); });
+    let artKey = '', volTimer = 0, volumeRelease = 0, stateGen = 0;
+    // a cover that finishes loading after the media went idle (empty artKey) stays hidden, under the placeholder
+    img.addEventListener('load', () => { if (!artKey) return; img.classList.add('on'); setArtColor(averageColor(img)); });
     img.addEventListener('error', () => img.classList.remove('on'));
+    const onPhoneSide = (sw = resolved(), m = sw.media) => !!m?.phone || source === 'phone' || sw.swapPhone;
     box.querySelectorAll('[data-media]').forEach((btn) => btn.addEventListener('click', async () => {
       haptic();
       const action = btn.dataset.media;
+      const sw = resolved(), m = sw.media;
       let hold = 0;
-      if (action === 'playpause' && media) {
+      if (action === 'playpause' && m && !m.idle) {
         // optimistic update: the player can report its old state for a moment after the toggle (Windows hears from
         // Spotify or a browser a little later), and the readings until then must not switch the button back
-        hold = tapPlayPause();
-        box.classList.toggle('playing', media.playing);
+        hold = tapPlayPause(m);
+        box.classList.toggle('playing', m.playing);
       }
-      if (media?.phone) { phoneMediaControl(action); return; } // the phone's own song: its buttons drive the phone, and it tells the panel back
+      if (onPhoneSide(sw, m)) {
+        if (m?.phone || action === 'playpause') phoneMediaControl(action);
+        return;
+      } // the phone's own song (or phone side with standby/discovered players): never send to the computer
       try {
         const res = await api('/media/' + action, 'POST');
         if (res && typeof res === 'object' && 'media' in res) setMediaState(res.media);
@@ -285,7 +291,8 @@ W.media = {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     let switching = false;
     const selectPlayer = async (step) => {
-      if (switching || !perApp || !media || media.phone || !(media.players > 1)) { setTop(0, 1, 220); return; }
+      const m = current();
+      if (switching || !perApp || !m || m.phone || !(m.players > 1)) { setTop(0, 1, 220); return; }
       switching = true;
       haptic();
       const w = Math.max(120, top.getBoundingClientRect().width);
@@ -303,10 +310,21 @@ W.media = {
       switching = false;
     };
     counter.addEventListener('click', (e) => { e.stopPropagation(); selectPlayer(1); });
+    // optional 🎧 at the end of the controls row: the same shared Listen player as the pc-listen widget (#1661),
+    // started by this widget (the agent authorizes a media widget only with its "listen" option on) and kept
+    // across pages only with its own keepPlaying option. Outside .vol so a narrow card (which hides the volume
+    // row) still shows it
+    let listenParts = null;
+    if (o.listen === true && widgetKey) {
+      listenParts = listenToggleButton(widgetKey, o, box, true);
+      listenParts.toggle.classList.add('m-listen');
+      q('.m-controls').appendChild(listenParts.toggle);
+    }
     let swipe = null;
     top.addEventListener('pointerdown', (e) => { if (!switching) swipe = { x: e.clientX, y: e.clientY, id: e.pointerId, dragging: false }; });
     top.addEventListener('pointermove', (e) => {
-      if (!swipe || swipe.id !== e.pointerId || !perApp || !(media?.players > 1) || media?.phone) return;
+      const m = current();
+      if (!swipe || swipe.id !== e.pointerId || !perApp || !(m?.players > 1) || m?.phone) return;
       const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
       if (!swipe.dragging && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) swipe.dragging = true;
       if (swipe.dragging) setTop(dx, Math.max(.35, 1 - Math.abs(dx) / 300), 0);
@@ -320,26 +338,88 @@ W.media = {
     });
     top.addEventListener('pointercancel', () => { swipe = null; setTop(0, 1, 220); });
     // both the computer and the phone play: a two-sided switch shows which one the widget follows
-    q('.m-swap').addEventListener('click', () => { haptic(); setMediaChoice(swapPhone ? 'mac' : 'phone'); });
+    q('.m-swap').addEventListener('click', () => { haptic(); setMediaChoice(resolved().swapPhone ? 'mac' : 'phone', widgetKey); });
+    // tapping the album cover while showing a phone player opens that player so the user can change playlists
+    const artWrap = q('.art-wrap');
+    let artTap = null;
+    artWrap.addEventListener('pointerdown', (e) => { artTap = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+    artWrap.addEventListener('pointercancel', () => { artTap = null; });
+    artWrap.addEventListener('pointerup', (e) => {
+      if (!artTap || artTap.id !== e.pointerId) return;
+      const dx = Math.abs(e.clientX - artTap.x), dy = Math.abs(e.clientY - artTap.y);
+      artTap = null;
+      if (dx > 10 || dy > 10) return;
+      const sw = resolved(), m = sw.media;
+      if (!(m?.phone || source === 'phone' || sw.swapPhone)) return;
+      const pkg = m?.phone ? (m.pkg || '') : (phoneMediaPlayers().find((p) => p.selected)?.pkg || '');
+      if (!pkg) return;
+      e.stopPropagation();
+      haptic();
+      openPhoneMediaPlayer(pkg);
+    });
+    const playersBar = q('.m-phone-players');
+    let playersSig = '';
+    const renderPhonePlayers = (sw, m) => {
+      const players = source === 'pc' ? [] : phoneMediaPlayers();
+      const show = players.length > 0 && (source === 'phone' || sw.swapPhone);
+      playersBar.hidden = !show;
+      if (!show) return;
+      const activePkg = m?.phone && m.pkg ? m.pkg : (players.find((p) => p.selected)?.pkg || '');
+      const sig = players.map((p) => `${p.pkg}:${p.pkg === activePkg ? 1 : 0}:${p.pinned ? 1 : 0}:${p.playing ? 1 : 0}`).join('|');
+      if (sig === playersSig) return;
+      playersSig = sig;
+      playersBar.replaceChildren(...players.map((p) => {
+        const b = h('button', 'm-pbtn');
+        b.type = 'button';
+        b.dataset.pkg = p.pkg;
+        b.setAttribute('aria-label', p.name);
+        b.title = p.name;
+        const isSelected = p.pkg === activePkg;
+        b.classList.toggle('active', isSelected);
+        b.classList.toggle('pinned', !!p.pinned);
+        b.classList.toggle('playing', !!p.playing);
+        b.setAttribute('aria-pressed', String(isSelected));
+        const ico = phoneMediaPlayerIcon(p.pkg);
+        if (ico) {
+          const im = h('img', 'm-pbtn-img');
+          im.src = ico;
+          im.alt = '';
+          im.draggable = false;
+          b.append(im);
+        } else {
+          const tx = h('span', 'm-pbtn-txt');
+          tx.textContent = (p.name || '?').slice(0, 1).toUpperCase();
+          b.append(tx);
+        }
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          haptic();
+          selectPhoneMediaPlayer(p.pkg);
+          if (source === 'auto' || source === 'auto-phone') setMediaChoice('phone', widgetKey);
+          else emit('state');
+        });
+        return b;
+      }));
+    };
     // The position bar is a slider. Holding it (touch, mouse) or moving it with the arrow keys shows a bubble with the time
     // the song will continue from; it seeks on release, not while moving. Meanwhile the once-a-second state and the 250 ms
     // refresh leave the bar alone (see update()).
     const bar = q('.bar'), tip = q('.scrub-tip');
     let scrub = null, seekTimer = 0, ariaSec = -1; // scrub: { id, ms, key } while held
-    const canScrub = () => !!(media && media.durMs > 0 && media.canSeek);
+    const canScrub = (m = current()) => !!(m && m.durMs > 0 && m.canSeek);
     // which song a held bar belongs to: a different one underneath (next track) cancels the scrub instead of seeking it
-    const trackKey = () => (media ? [media.phone ? 'phone' : 'computer', media.app, media.title, media.durMs].join('\n') : ''); // the source too: a pending seek must not follow a switch to the other one
+    const trackKey = (m = current()) => (m ? [m.phone ? 'phone' : 'computer', m.app, m.title, m.durMs].join('\n') : ''); // the source too: a pending seek must not follow a switch to the other one
     const paintAria = (ms) => {
       bar.setAttribute('aria-valuenow', Math.round(ms / 1000));
       bar.setAttribute('aria-valuetext', fmtTime(ms));
     };
-    const nowMs = () => mediaPosMs(media);
-    const msFrom = (clientX) => {
+    const nowMs = (m = current()) => mediaPosMs(m);
+    const msFrom = (clientX, m = current()) => {
       const r = bar.getBoundingClientRect();
-      return Math.round(Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * media.durMs);
+      return Math.round(Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * m.durMs);
     };
-    const paintScrub = (ms) => {
-      const pct = (ms / media.durMs) * 100;
+    const paintScrub = (ms, m = current()) => {
+      const pct = (ms / m.durMs) * 100;
       q('.fill').style.width = pct + '%';
       q('.m-pos').textContent = tip.textContent = fmtTime(ms);
       bar.style.setProperty('--tip', pct + '%');
@@ -353,42 +433,64 @@ W.media = {
       const ms = Math.round(scrub.ms);
       scrub = null;
       bar.classList.remove('scrubbing');
-      if (!commit || !canScrub() || key !== trackKey()) return; // checked again: the song may have changed since it was held
+      const m = current();
+      if (!commit || !canScrub(m) || key !== trackKey(m)) return; // checked again: the song may have changed since it was held
       haptic();
       // the bar stays where it was put until the agent has caught up: its next samples still hold the old position (and
       // a play/pause hold that is still pending ends at this position, not at the one reported before the seek)
-      seekMedia(ms);
-      if (media.phone) phoneMediaControl('seek', ms);
+      seekMedia(ms, m);
+      if (m.phone) phoneMediaControl('seek', ms);
       else api('/media/seek?ms=' + ms, 'POST').catch(() => {});
     };
-    skips.forEach((b) => b.addEventListener('click', () => {
-      if (!canScrub()) return;
-      endScrub(false);
-      startScrub(-1, Math.min(Math.max(0, media.durMs - 1000), Math.max(0, nowMs() + Number(b.dataset.skip) * 1000)));
-      endScrub(true);
-    }));
-    const startScrub = (id, ms) => { scrub = { id, ms, key: trackKey() }; bar.classList.add('scrubbing'); paintScrub(ms); };
+    const startScrub = (id, ms, m = current()) => { scrub = { id, ms, key: trackKey(m) }; bar.classList.add('scrubbing'); paintScrub(ms, m); };
     const dropBar = holdDrag(bar, {
       start: (x) => {
-        if (!canScrub()) return false;
+        const m = current();
+        if (!canScrub(m)) return false;
         clearTimeout(seekTimer);
-        startScrub(0, msFrom(x));
+        startScrub(0, msFrom(x, m), m);
       },
-      move: (x) => { if (scrub) { scrub.ms = msFrom(x); paintScrub(scrub.ms); } },
+      move: (x) => { const m = current(); if (scrub && m) { scrub.ms = msFrom(x, m); paintScrub(scrub.ms, m); } },
       end: () => endScrub(true),
       cancel: () => endScrub(false),
     });
     bar.addEventListener('keydown', (e) => {
       const step = { ArrowRight: 5000, ArrowUp: 5000, ArrowLeft: -5000, ArrowDown: -5000, PageUp: 30000, PageDown: -30000 }[e.key];
       if (step === undefined && e.key !== 'Home' && e.key !== 'End') return;
-      if (!canScrub()) return;
+      const m = current();
+      if (!canScrub(m)) return;
       e.preventDefault();
-      const base = scrub ? scrub.ms : nowMs();
-      const ms = e.key === 'Home' ? 0 : e.key === 'End' ? Math.max(0, media.durMs - 1000) : Math.min(media.durMs, Math.max(0, base + step));
-      startScrub(-1, ms);
+      const base = scrub ? scrub.ms : nowMs(m);
+      const ms = e.key === 'Home' ? 0 : e.key === 'End' ? Math.max(0, m.durMs - 1000) : Math.min(m.durMs, Math.max(0, base + step));
+      startScrub(-1, ms, m);
       clearTimeout(seekTimer);
       seekTimer = setTimeout(() => endScrub(true), 350); // a run of key presses seeks once
     });
+    // optional skip buttons (#945): the bar's arrow-key steps as tap targets, clamped to the track
+    let skipBtns = [];
+    if (o.skipButtons === true || o.skip === true) {
+      const row = h('div', 'm-skips');
+      for (const sec of [-30, -10, 10, 30]) {
+        const label = `${sec > 0 ? '+' : '−'}${Math.abs(sec)}s`;
+        const b = h('button', 'm-skip', label);
+        b.type = 'button';
+        b.setAttribute('aria-label', label);
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const m = current();
+          if (!canScrub(m)) return;
+          endScrub(false);   // a queued arrow-key seek must not land after this one
+          const ms = Math.min(m.durMs, Math.max(0, Math.round(nowMs(m) + sec * 1000)));
+          haptic();
+          seekMedia(ms, m);
+          if (m.phone) phoneMediaControl('seek', ms);
+          else api('/media/seek?ms=' + ms, 'POST').catch(() => {});
+        });
+        skipBtns.push(b);
+        row.append(b);
+      }
+      q('.m-progress').after(row);
+    }
     const paintVol = (v) => { vol.style.setProperty('--p', v + '%'); q('.vol-val').textContent = v; };
     let volSend = null, prevVolSend = null;
     const cancelVolumeDrag = () => {
@@ -403,12 +505,15 @@ W.media = {
       setVolDragging(vol, true);
       paintVol(vol.value);
       clearTimeout(volTimer);
-      const toPhone = !!media?.phone, level = vol.value, player = media?.app ?? ''; // bound to what the slider showed when it moved
+      const sw = resolved(), m = sw.media;
+      const toPhone = onPhoneSide(sw, m), level = vol.value, player = m?.app ?? ''; // bound to what the slider showed when it moved
       volSend = () => {
         volSend = null;
-        if (!!media?.phone !== toPhone) return; // the source changed meanwhile: this level was not meant for the other device
+        const curSw = resolved(), cur = curSw.media;
+        const curPhone = onPhoneSide(curSw, cur);
+        if (curPhone !== toPhone) return; // the source changed meanwhile: this level was not meant for the other device
         // the computer player changed meanwhile (Chrome -> Spotify): this level was meant for the one shown, not the new one
-        if (perApp && !toPhone && (media?.app ?? '') !== player) return; // only an app-volume write is tied to the player; a master write is not
+        if (perApp && !toPhone && (cur?.app ?? '') !== player) return; // only an app-volume write is tied to the player; a master write is not
         prevVolSend = null;
         if (toPhone) phoneVolume(Number(level)); else api((perApp ? '/media/volume' : '/volume') + '?level=' + level, 'POST').catch(() => {});
       };
@@ -445,7 +550,7 @@ W.media = {
     });
     q('.mute').addEventListener('click', async () => {
       haptic();
-      if (media?.phone) { phoneMute(); setTimeout(() => emit('state'), 150); return; } // the phone's own media volume
+      if (onPhoneSide()) { phoneMute(); setTimeout(() => emit('state'), 150); return; } // the phone's own media volume
       const cur = D.state?.mediaAudio || D.state?.audio;
       if (!cur || cur.canControl === false) return;
       try {
@@ -461,38 +566,45 @@ W.media = {
 
     return {
       update(kind) {
-        if (scrub && scrub.key !== trackKey()) endScrub(false); // the song changed under the finger
+        const sw = resolved();
+        const m = sw.media;
+        if (scrub && scrub.key !== trackKey(m)) endScrub(false); // the song changed under the finger
         if (kind === 'fast') {
-          if (!media || scrub) return; // while the bar is held it shows the chosen time, not the song's
-          if (media.durMs > 0) {
-            const pos = mediaPosMs(media);
-            q('.fill').style.width = (pos / media.durMs) * 100 + '%';
+          if (!m || scrub) return; // while the bar is held it shows the chosen time, not the song's
+          if (m.durMs > 0) {
+            const pos = mediaPosMs(m);
+            q('.fill').style.width = (pos / m.durMs) * 100 + '%';
             q('.m-pos').textContent = fmtTime(pos);
             if (Math.floor(pos / 1000) !== ariaSec) { ariaSec = Math.floor(pos / 1000); paintAria(pos); } // once a second, not every 250 ms
-          } else if (media.app === 'Internet Radio') {
-            const pos = mediaPosMs(media);
-            q('.fill').style.width = media.playing ? '100%' : '0';
+          } else if (m.app === 'Internet Radio') {
+            const pos = mediaPosMs(m);
+            q('.fill').style.width = m.playing ? '100%' : '0';
             q('.m-pos').textContent = fmtTime(pos);
           }
           return;
         }
         if (kind === 'state') stateGen++;
-        const m = media, a = m?.phone ? phoneAudio() : (perApp ? (D.state?.mediaAudio || D.state?.audio) : D.state?.audio); // the row follows the song shown: the app's own volume only when opted in
-        skips.forEach((b) => { b.disabled = !canScrub(); });
+        if (listenParts) deckState().then((data) => listenParts.render(data)).catch(() => {});
+        const usePhoneAudio = onPhoneSide(sw, m);
+        const a = usePhoneAudio ? phoneAudio() : (perApp ? (D.state?.mediaAudio || D.state?.audio) : D.state?.audio); // the row follows the song shown: the app's own volume only when opted in
         vol.disabled = (!a || a.canControl === false);
         box.classList.toggle('volume-unavailable', (!a || a.canControl === false));
         q('.mute').disabled = (!a || a.canControl === false);
+        for (const b of skipBtns) b.disabled = !canScrub(m);
         box.classList.toggle('muted-on', !!a?.muted);
         if (a) {
           if (!volDragging) { vol.value = a.volume; paintVol(a.volume); }
         } else q('.vol-val').textContent = 'n/a';
-        box.classList.toggle('idle', !m);
+        box.classList.toggle('idle', !m || !!m.idle);
         // a player that gives no length (Firefox's own MPRIS player on Linux, #932): an empty bar and no times, not a
         // "0:00 / 0:00" that reads as the start of the video; a radio stream keeps its LIVE
         box.classList.toggle('no-length', !!m && !(m.durMs > 0) && m.app !== 'Internet Radio');
-        box.classList.toggle('phone-song', !!m?.phone); // its own song needs no computer: the offline message stays off it
-        q('.m-swap').hidden = !swapOn; // while the phone has a song, also when the computer shows nothing
-        q('.m-swap').classList.toggle('phone', swapPhone);
+        box.classList.toggle('phone-song', !!m?.phone || source === 'phone' || sw.swapPhone); // phone-only / phone tracks need no computer: the offline message stays off
+        q('.m-swap').hidden = !sw.swapOn; // while the phone has a song in an Auto mode, also when the computer shows nothing
+        q('.m-swap').classList.toggle('phone', sw.swapPhone);
+        renderPhonePlayers(sw, m);
+        const canOpenArt = !!(m?.phone && m.pkg) || ((source === 'phone' || sw.swapPhone) && phoneMediaPlayers().some((p) => p.selected));
+        artWrap.classList.toggle('art-openable', canOpenArt);
         if (!m) {
           endScrub(false);
           box.classList.remove('playing');
@@ -506,7 +618,7 @@ W.media = {
           q('.fill').style.width = '0';
           q('.m-pos').textContent = q('.m-dur').textContent = '0:00';
           ariaSec = -1; paintAria(0); bar.setAttribute('aria-disabled', 'true');
-          if (artId !== 0) { artId = 0; img.classList.remove('on'); setArtColor(null); }
+          if (artKey !== '') { artKey = ''; img.classList.remove('on'); setArtColor(null); }
           return;
         }
         box.classList.toggle('playing', m.playing);
@@ -516,8 +628,8 @@ W.media = {
         counter.hidden = !canSwitch;
         top.style.touchAction = canSwitch ? 'pan-y' : '';
         sourceIcon.innerHTML = sourceIcons[m.app] || '';
-        q('.m-title').textContent = m.title || tp('Unknown track');
-        q('.m-artist').textContent = [m.artist, m.album].filter(Boolean).join(' · ') || '—';
+        q('.m-title').textContent = m.idle ? t('w.nothingPlaying') : (m.title || tp('Unknown track'));
+        q('.m-artist').textContent = m.idle ? t('w.pressToResume') : ([m.artist, m.album].filter(Boolean).join(' · ') || '—');
         if (m.app === 'Internet Radio' && !(m.durMs > 0)) {
           q('.fill').style.width = m.playing ? '100%' : '0';
           q('.m-pos').textContent = fmtTime(m.posMs || 0);
@@ -530,8 +642,8 @@ W.media = {
         if (m.durMs > 0) {
           bar.setAttribute('aria-valuemax', Math.max(1, Math.round(m.durMs / 1000)));
           bar.setAttribute('aria-disabled', String(!m.canSeek));
-          if (media && !scrub) {
-            const pos = nowMs();
+          if (!scrub) {
+            const pos = nowMs(m);
             q('.fill').style.width = (pos / m.durMs) * 100 + '%';
             q('.m-pos').textContent = fmtTime(pos);
             ariaSec = Math.floor(pos / 1000);
@@ -543,20 +655,21 @@ W.media = {
           bar.setAttribute('aria-disabled', 'true');
           ariaSec = -1; paintAria(0);
         }
-        if (m.artId !== artId) {
-          artId = m.artId;
+        const nextArtKey = m.artId ? `${m.phone ? 'p' : 'c'}:${m.artId}` : '';
+        if (nextArtKey !== artKey) {
+          artKey = nextArtKey;
           const phoneArt = m.artId && m.phone ? phoneMediaArt(m.artId) : '';
           if (phoneArt || (m.artId && !m.phone)) img.src = phoneArt || `${API}/art?id=${m.artId}`;
           else { img.classList.remove('on'); setArtColor(null); }
         }
       },
-      destroy() { dropBar(); dropVol(); endScrub(false); cancelVolumeDrag(); },
+      destroy() { dropBar(); dropVol(); endScrub(false); cancelVolumeDrag(); listenParts?.destroy(); },
     };
   },
 };
 
 function networkScaleFloor(kilobytesPerSec) {
-  // Match fmtRate's decimal KB/s. Zero (or a missing option) leaves the scale automatic.
+  // The setting is stored in decimal KB/s regardless of the display units. Zero leaves the scale automatic.
   const bps = Number.isFinite(kilobytesPerSec) ? kilobytesPerSec * 1000 : 0;
   return Number.isFinite(bps) && bps > 0 ? bps : 0;
 }
@@ -568,7 +681,7 @@ W.stat = {
     const floor = m.rate ? networkScaleFloor(o.netMinKBps) : 0;
     const ram = o.metric === 'ram';
     if (ram) box.classList.add('stat-ram');
-    const c = color(m.color);
+    let c = color(m.color);
     box.style.setProperty('--c', c);
     const canvas = h('canvas');
     const lbl = h('div', 't-label', tp(m.label));
@@ -577,6 +690,7 @@ W.stat = {
     if (o.metric === 'cpu') bindCpuDetails(box);
     else if (ram) bindProcessLink(box, 'mem');
     return {
+      theme() { c = color(m.color); box.style.setProperty('--c', c); },
       update() {
         const s = D.state;
         if (!s) return;
@@ -604,6 +718,7 @@ W.gauge = {
     else if (o.metric === 'ram') bindProcessLink(box, 'mem');
     let svg = null, ring = '';
     return {
+      theme() { box.style.setProperty('--q', color(m.color)); },
       update() {
         const s = D.state;
         if (!s) return;
@@ -653,6 +768,7 @@ W.chart = {
     if (keys.includes('cpu')) bindCpuDetails(box);
     else if (keys.includes('ram')) bindProcessLink(box, 'mem');
     return {
+      theme() { box.style.setProperty('--c', color((single || METRICS[keys[0]]).color)); },
       update() {
         const s = D.state;
         if (!s) return;
@@ -755,6 +871,7 @@ W.meters = {
         list.replaceChildren(...rows, disks);
     };
     return {
+      theme() { box.style.setProperty('--c', cssVar('--ram')); },
       update() {
         render(D.state?.pc);
       },
@@ -890,21 +1007,16 @@ W.quotas = {
           p.updatedAt ? h('span', 'q-upd', fmtDur(Date.now() - p.updatedAt) + ' ago') : null));
         const compact = p.limits.length >= 4;
         const rings = h('div', 'q-rings' + (compact ? ' q-rings-grid' : ''));
+        rings.style.setProperty('--n', String(Math.max(1, p.limits.length)));
         for (const l of p.limits) {
           const pace = paceInfo(l);
           const dial = h('div', 'q-dial');
-          if (compact) {
-            dial.style.width = '86px';
-            dial.style.height = '86px';
-          }
           if (l.percent >= 95 || l.severity === 'critical') dial.style.setProperty('--qc', 'var(--err)');
           else if (l.percent >= 80 || l.severity === 'warning') dial.style.setProperty('--qc', 'var(--warn)');
           dial.innerHTML = ringSvg(l.percent, pace?.elapsed); // numbers only
-          const pctEl = h('div', 'q-pct', String(Math.round(l.percent)), h('small', null, '%'));
-          if (compact) pctEl.style.fontSize = 'calc(22px * var(--widget-font-scale, 1))';
-          dial.appendChild(pctEl);
-          rings.appendChild(h('div', 'q-ring', dial, h('div', 'q-label', quotaText(l.label)), p.id === 'codex' ? h('div', 'q-left', tpv('{n}% left', { n: Math.max(0, Math.round(100 - l.percent)) })) : null, h('div', 'q-reset', fmtReset(l.resetsAt) || quotaText(l.resetDescription) || ''),
-            pace ? h('div', 'q-pace ' + pace.cls, pace.text) : null));
+          dial.appendChild(h('div', 'q-pct', String(Math.round(l.percent)), h('small', null, '%')));
+          rings.appendChild(h('div', 'q-ring', dial, h('div', 'q-meta', h('div', 'q-label', quotaText(l.label)), p.id === 'codex' ? h('div', 'q-left', tpv('{n}% left', { n: Math.max(0, Math.round(100 - l.percent)) })) : null, h('div', 'q-reset', fmtReset(l.resetsAt) || quotaText(l.resetDescription) || ''),
+            pace ? h('div', 'q-pace ' + pace.cls, pace.text) : null)));
         }
         if (!p.limits.length) rings.appendChild(h('div', 'q-reset', tp('No data')));
         card.append(rings);
@@ -993,6 +1105,7 @@ W.sessions = {
     // Nothing is judged before the first work frame, so the dot is hidden until one arrives: a green dot on a phone
     // that cannot see the computer would claim "all clear" about work it knows nothing about.
     const light = cfg.workBuddy?.sessions === true && cfg.workBuddy.showProgress === true ? h('span', 'wb-light') : null;
+    let openDetail = null;
     if (light) light.hidden = true;
     // The last colour written, not the dataset's: the first paint must name itself to a screen reader even when it is
     // green, which is also the colour a fresh span would carry — a comparison against the DOM would skip that write.
@@ -1006,13 +1119,13 @@ W.sessions = {
     const tokens = (n) => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
     const statusText = (s) => s.status === 'busy' ? t('sess.working') : s.status === 'waiting' ? t('sess.waiting') : s.status === 'shell' ? t('sess.shell') : s.status === 'completed' ? t('sess.completed') : s.status === 'failed' ? t('sess.failed') : s.status === 'stopped' ? t('sess.stopped') : s.status === 'unknown' ? tp('unknown') : s.outcome === 'completed' ? t('sess.completed') : s.outcome === 'failed' ? t('sess.failed') : s.outcome === 'aborted' ? t('sess.aborted') : t('sess.idle');
     // The tool each session comes from: one glyph in the list, a glyph and a name in the details panel.
-    const toolIcon = (tool) => tool === 'claude' ? '✳' : tool === 'codex' ? '◎' : tool === 'cursor' ? '◆' : tool === 'opencode' ? '◈' : tool === 'antigravity' ? Q_STYLE.antigravity.logo : tool === 'grok' ? Q_STYLE.grok.logo : tool === 'workbuddy' ? '❖' : tool === 'pi' ? 'π' : tool === 'gentle-shell' ? '❯' : tool === 'vibe' ? '◇' : '◎';
-    const toolTitle = (tool) => tool === 'claude' ? 'Claude Code' : tool === 'codex' ? 'Codex' : tool === 'cursor' ? 'Cursor' : tool === 'opencode' ? 'OpenCode' : tool === 'antigravity' ? 'Antigravity' : tool === 'grok' ? 'Grok' : tool === 'workbuddy' ? 'WorkBuddy' : tool === 'pi' ? 'Pi' : tool === 'gentle-shell' ? 'Gentle Shell' : tool === 'vibe' ? 'Mistral Vibe' : 'Codex';
+    const toolIcon = (tool) => tool === 'claude' ? '✳' : tool === 'codex' ? '◎' : tool === 'cursor' ? '◆' : tool === 'opencode' ? '◈' : tool === 'antigravity' ? Q_STYLE.antigravity.logo : tool === 'grok' ? Q_STYLE.grok.logo : tool === 'workbuddy' ? '❖' : tool === 'pi' ? 'π' : tool === 'gentle-shell' ? '❯' : tool === 'vibe' ? '◇' : tool === 'zcode' ? '⬡' : tool === 'minimax-code' ? '✻' : tool === 'commandcode' ? '⌘' : tool === 'hermes' ? '☿' : tool === 'cline' ? '⌬' : '◎';
+    const toolTitle = (tool) => tool === 'claude' ? 'Claude Code' : tool === 'codex' ? 'Codex' : tool === 'cursor' ? 'Cursor' : tool === 'opencode' ? 'OpenCode' : tool === 'antigravity' ? 'Antigravity' : tool === 'grok' ? 'Grok' : tool === 'workbuddy' ? 'WorkBuddy' : tool === 'pi' ? 'Pi' : tool === 'gentle-shell' ? 'Gentle Shell' : tool === 'vibe' ? 'Mistral Vibe' : tool === 'zcode' ? 'zcode' : tool === 'minimax-code' ? 'MiniMax Code' : tool === 'commandcode' ? 'Command Code' : tool === 'hermes' ? 'Hermes' : tool === 'cline' ? 'Cline' : 'Codex';
     const ageText = (since) => Date.now() - since < 60_000 ? 'just now' : shortDur(Date.now() - since) + ' ago';
     // A session's title is the main label and the project folder goes under it: Claude Code sends it only while
     // Settings › Claude Code › "Show session titles on the phone" is on, OpenCode only while "Show OpenCode session
-    // titles" is on, and Antigravity only while "Show Antigravity chat titles on the phone" is on; without a title
-    // the folder is the label, as before.
+    // titles" is on, Antigravity only while "Show Antigravity chat titles on the phone" is on, and Hermes only while
+    // "Show Hermes session titles" is on; without a title the folder is the label, as before.
     const titleOf = (s) => s.title || s.project || s.name;
     const folderOf = (s) => (s.title ? s.project : '');
     // A Claude Code chat's recent steps, last exchange and message list. The agent sends them only when Settings › Claude Code
@@ -1110,17 +1223,20 @@ W.sessions = {
         const rows = [
           [tp('Hook'), wb == null ? null : wb.installed === true ? tp('installed') : wb.installed === false ? tp('not installed') : null],
           [tp('Agent setting'), wb == null ? null : wb.approvals === true ? tp('on') : wb.approvals === false ? tp('off') : null],
-          // the agent's recent flag is only as fresh as the last frame: when the feed stops, the age
-          // keeps counting and passes the same 90 s window, so an old "recent" turns stale too.
-          // The flag rides the status files only (a transcript row has no process and no
-          // flag — its write time ages by itself and is the row's own clock), so a
-          // chat found only through its transcript never reads stale here either.
+          // A quiet heartbeat is a long silence, not a finished session — the row's own status
+          // (drawn above) still says "working". Calling it "stale" reads as if the chat had ended,
+          // so show how long ago the last beat was instead, in the panel's own words. Both spellings
+          // use keys every locale already carries: seconds under a minute, minutes/hours/days past
+          // it through the shared shortDur() formatter, so a silent session says "1h 26m ago" rather
+          // than a verdict it cannot back up.
           [tp('Last heartbeat'), beatAge == null ? null
-            : (s.pid != null && s.recent === false) || beatAge > 90 ? tp('stale') : tpv('{n}s ago', { n: beatAge })],
+            : beatAge < 60 ? tpv('{n}s ago', { n: beatAge })
+            : t('time.ago', { dur: shortDur(beatAge * 1000) })],
         ];
         box.replaceChildren(h('div', 'conv-h', tp('WorkBuddy check')), ...rows.map(([label, text]) => {
           const strong = h('strong', null, text ?? tp('unknown'));
-          if (text == null || text === tp('stale')) strong.classList.add('wb-unknown');
+          // only an unreadable value is grey now: a long silence is reported as an age, not a verdict
+          if (text == null) strong.classList.add('wb-unknown');
           return h('div', 'wb-check-row', h('span', null, label), strong);
         }));
       };
@@ -1172,6 +1288,7 @@ W.sessions = {
     };
     const openDetails = (s) => {
       haptic();
+      if (openDetail) { const prev = openDetail; openDetail = null; prev.dismiss(); }
       const backdrop = h('div', 'session-backdrop');
       const panel = h('div', 'session-panel');
       panel.setAttribute('role', 'dialog');
@@ -1182,7 +1299,7 @@ W.sessions = {
       let stopConversation = () => {};
       let stopUsage = () => {}; // the usage block's frame follower, stopped with the panel
       const onKey = (e) => { if (e.key === 'Escape') dismiss(); };
-      const dismiss = () => { stopConversation(); stopUsage(); backdrop.remove(); document.removeEventListener('keydown', onKey); };
+      const dismiss = () => { stopConversation(); stopUsage(); backdrop.remove(); document.removeEventListener('keydown', onKey); if (openDetail && openDetail.dismiss === dismiss) openDetail = null; };
       close.addEventListener('click', dismiss);
       backdrop.addEventListener('click', (e) => { if (e.target === backdrop) dismiss(); });
       panel.append(h('div', 'session-panel-head', h('span', null, toolIcon(s.tool) + ' ' + toolTitle(s.tool)), close), title);
@@ -1207,7 +1324,7 @@ W.sessions = {
       // a small label over each value, four to a row: the facts take one line instead of four
       panel.append(h('div', 'session-grid', rows.filter(([, value]) => value != null)
         .map(([label, value]) => h('div', 'session-cell', h('span', null, tp(label)), h('strong', null, value)))));
-      if (s.tool === 'codex' || s.tool === 'grok' || s.tool === 'vibe' || (s.tool === 'antigravity' && s.totalTokens != null) || ((s.tool === 'pi' || s.tool === 'gentle-shell') && s.totalTokens != null)) panel.append(h('p', 'session-note', tp('Token totals are for this local session, not your account allowance.')));
+      if (s.tool === 'codex' || s.tool === 'grok' || s.tool === 'vibe' || (s.tool === 'antigravity' && s.totalTokens != null) || ((s.tool === 'pi' || s.tool === 'gentle-shell' || s.tool === 'hermes') && s.totalTokens != null)) panel.append(h('p', 'session-note', tp('Token totals are for this local session, not your account allowance.')));
       if (s.tool === 'workbuddy') {
         stopConversation = workbuddyCheck(panel, s);
         // the usage block under the check card, from the same frames the check follows
@@ -1231,6 +1348,7 @@ W.sessions = {
       document.body.append(backdrop);
       close.focus();
       document.addEventListener('keydown', onKey);
+      openDetail = { id: s.id, titleEl: title, hadTitle: !!s.title, dismiss };
     };
     return {
       update() {
@@ -1315,6 +1433,14 @@ W.sessions = {
           return row;
         }) : [h('div', 'empty', t('w.noAiSessions'))];
         list.replaceChildren(...rows);
+        // keep an open details dialog's heading in sync with the latest frame: a title that was shared and is now
+        // removed (title sharing turned off) closes the dialog instead of keeping the stale title. A session missing
+        // from a frame leaves the dialog open, as before: it may have just ended while it is being read.
+        if (openDetail) {
+          const s = sessions.find((x) => x.id === openDetail.id);
+          if (s && openDetail.hadTitle && !s.title) { const d = openDetail; openDetail = null; d.dismiss(); }
+          else if (s) { openDetail.titleEl.textContent = titleOf(s); openDetail.hadTitle = !!s.title; }
+        }
       },
     };
   },
@@ -1729,11 +1855,15 @@ W.calendar = {
         const grid = h('div', 'cal', cells);
         grid.style.gridTemplateRows = `auto repeat(${total / 7 - 1}, 1fr)`;
         const prev = h('button', 'cal-nav', '‹'), next = h('button', 'cal-nav', '›');
-        // each arrow is named by the month it shows, which Intl words in every language
-        const monthName = (d) => new Date(y, m + d, 1).toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' });
+        // Each arrow is named by the month it shows, which Intl words in every language.
+        // Locales whose default calendar uses non-Gregorian month boundaries (e.g. Persian Solar Hijri)
+        // must use the Gregorian month name to match the Gregorian day grid above.
+        const defaultCal = new Intl.DateTimeFormat(LOCALE).resolvedOptions().calendar;
+        const calOpt = /^(?:persian|islamic|hebrew|chinese|dangi)/.test(defaultCal) ? { calendar: 'gregory' } : {};
+        const monthName = (d) => new Date(y, m + d, 1).toLocaleDateString(LOCALE, { ...calOpt, month: 'long', year: 'numeric' });
         prev.setAttribute('aria-label', monthName(-1));
         next.setAttribute('aria-label', monthName(1));
-        const name = h('span', 'cal-month' + (offset ? ' away' : ''), month.toLocaleDateString(LOCALE, { month: 'long', year: 'numeric' }));
+        const name = h('span', 'cal-month' + (offset ? ' away' : ''), monthName(0));
         prev.addEventListener('click', (e) => { e.stopPropagation(); browse(offset - 1); });
         next.addEventListener('click', (e) => { e.stopPropagation(); browse(offset + 1); });
         name.addEventListener('click', (e) => { if (offset) { e.stopPropagation(); browse(0); } });
@@ -2211,18 +2341,26 @@ W.pagebuttons = {
     if (o.title) box.append(h('div', 'w-title', o.title));
     box.append(list);
     let shown = '';
+    // Own button texts: lines of "page=title", where the page is its name, its number or its id (#1710).
+    const names = new Map();
+    for (const line of Array.isArray(o.labels) ? o.labels : []) {
+      const at = String(line).indexOf('=');
+      if (at > 0 && String(line).slice(at + 1).trim()) names.set(String(line).slice(0, at).trim().toLowerCase(), String(line).slice(at + 1).trim());
+    }
+    const nameOf = (p, i) => names.get(String(p.title || '').trim().toLowerCase()) || names.get(String(i + 1)) || names.get(String(p.id || '').toLowerCase()) || p.title || `${i + 1}`;
     const render = () => {
       const ids = Array.isArray(o.ids) ? o.ids : [];
-      let items = pages.map((p, i) => ({ p, i })).filter(({ p }) => !ids.length || ids.includes(p.id));
-      if (!items.length) items = pages.map((p, i) => ({ p, i })); // the ticked pages are gone: show them all
-      const key = items.map(({ p, i }) => `${i}:${p.id}:${p.icon || ''}:${p.title}`).join('|');
+      const all = pages.map((p, i) => ({ p, i }));
+      let items = all.filter(({ p, i }) => (ids.length ? ids.includes(p.id) : i < mainCount)); // a sub page only when ticked
+      if (!items.length) items = all.slice(0, mainCount); // the ticked pages are gone: show them all
+      const key = items.map(({ p, i }) => `${i}:${p.id}:${p.icon || ''}:${p.title}:${nameOf(p, i)}`).join('|');
       if (key !== shown) {
         shown = key;
         list.replaceChildren(...items.map(({ p, i }) => {
-          const b = h('button', 'pgb-b', p.icon ? h('span', 'pgb-i', rich(p.icon)) : null, h('span', 'pgb-t', p.title || `${i + 1}`));
+          const b = h('button', 'pgb-b', p.icon ? h('span', 'pgb-i', rich(p.icon)) : null, h('span', 'pgb-t', nameOf(p, i)));
           b.type = 'button';
           b.dataset.i = i;
-          b.setAttribute('aria-label', `${i + 1} · ${p.title || ''}`);
+          b.setAttribute('aria-label', `${i + 1} · ${nameOf(p, i)}`);
           b.onclick = (e) => { e.stopPropagation(); haptic(); gotoPageRef(i + 1); };
           return b;
         }));
