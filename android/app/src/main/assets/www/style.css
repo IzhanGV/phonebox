@@ -2270,7 +2270,7 @@ html.beat-4 .obs-pill.on .obs-led { box-shadow: 0 0 34px rgba(239, 68, 68, .9); 
 .ap-cell .ap-tile { flex: 1; }
 .ap-star { position: absolute; top: 0; right: 0; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; }
 .ap-star.on { color: #fbbf24; }
-.ap-choose { position: absolute; inset: 0; z-index: 3; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 12px; border-radius: inherit; background: rgba(8, 10, 14, .94); }
+.ap-choose { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 3; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 12px; border-radius: inherit; background: rgba(8, 10, 14, .94); }
 .ap-choose.on { display: flex; }
 .ap-choose-name { max-width: 100%; font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-screens { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }

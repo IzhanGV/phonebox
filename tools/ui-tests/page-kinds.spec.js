@@ -25,7 +25,7 @@ test('a popup page gets a size, a closing time and a rule that opens it', async 
   await page.locator('#popupClose [data-sec="30"]').click();
   await expect(page.locator('#popupCloseSec')).toHaveValue('30');
   await page.locator('#pagePopupRule').click();
-  await expect(page.locator('#peShow .rsentence')).toContainText('→ show the page «Pop»');
+  await expect(page.locator('#peShow .rsentence')).toContainText(/switch the phone to .Pop./);
 });
 
 test('another layout of a page comes with its own condition, which can be extended and negated', async ({ page }) => {
@@ -34,12 +34,12 @@ test('another layout of a page comes with its own condition, which can be extend
   await expect(page.locator('.kind[data-kind="layout"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.ptab.sub')).toHaveCount(1);
   const card = page.locator('#pageRule .rule');
-  await card.locator('.line.cond input[type="text"]').fill('Discord');
-  await expect(card.locator('.rsentence')).toContainText('an app is in front «Discord»');
-  await card.locator('.raddcond').click();
-  await card.locator('.rcond .rnot').click();
-  await card.locator('.rcombine').selectOption('any');
-  await expect(card.locator('.rsentence')).toContainText(' or NOT (an app is running)', { ignoreCase: true });
+  await card.locator('input.technical-input').first().fill('Discord');
+  await expect(card.locator('.rsentence')).toContainText(/an app is in front \(matching Discord\)/);
+  await card.getByRole('button', { name: '+ Condition' }).click();
+  await card.locator(':scope > .rgroup > .line').nth(1).getByLabel('not', { exact: true }).check();
+  await card.locator('select.rjoin').first().selectOption('any');
+  await expect(card.locator('.rsentence')).toContainText(' or it is not true that ');
   // the base page lists it
   await page.locator('#pageReplaces').waitFor();
 });

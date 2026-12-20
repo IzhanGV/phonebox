@@ -878,8 +878,8 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
             <div class="canvas-wrap"><div class="phone"><div class="canvas" id="canvas"></div><div class="preview" id="previewBox" hidden></div></div></div>
             <div class="upright-off" id="uprightOff" hidden></div>
           </div>
-          <div id="peShow"></div>
           <div id="peRest"></div>
+          <div id="peShow"></div>
           <div id="lhmHelp" hidden style="margin-top:16px">
             <p class="hint">
               <a href="https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases" target="_blank" rel="noopener">LibreHardwareMonitor</a>
@@ -2107,6 +2107,7 @@ codex</pre>
 <script src="../panel/locale-zz-new-year.js"></script>
 <script src="../panel/locale-zz-gamefolders.js"></script>
 <script src="../panel/locale-zz-gamecovers.js"></script>
+<script src="../panel/locale-zz-fa.js"></script>
 <script src="../panel/i18n.js"></script>
 <script src="../panel/appearance.js"></script>
 <script src="../panel/tones.js"></script>
@@ -6953,7 +6954,6 @@ const TRIGGERS = {
   'ram-above': { label: 'the memory use is above', value: '%', def: 85 },
   'gpu-above': { label: 'the graphics card is busy', value: '% (for 15 s)', def: 90 },
   'gpu-temp-above': { label: 'the graphics card temperature is above', value: '°C (for 15 s)', def: 80 },
-  'phone-battery-below': { label: 'the phone is unplugged and its battery is below', value: '%', def: 20 },
   'website-down': { label: 'a website is down', match: 'any site (or: home|blog)' },
   'trello-due': { label: 'a Trello card is due (today or overdue)', match: 'any board (or: work|home)' },
   'mail-unread': { label: 'there is unread mail', match: 'any account (or: work|home)' },
