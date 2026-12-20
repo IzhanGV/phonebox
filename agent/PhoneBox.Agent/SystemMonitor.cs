@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace PhoneBox.Agent;
@@ -19,7 +20,9 @@ public sealed record GpuInfo(string Name, double? Util, double? Temp, double? Po
     double? SharedUsed = null, double? SharedTotal = null, double? PowerPct = null, double? FanRpm = null,
     double? TempMax = null, string? Driver = null);
 
-public sealed record DiskInfo(string Name, double UsedGb, double TotalGb);
+/// <summary>IsSystem marks the volume the operating system runs from (only sent when true).</summary>
+public sealed record DiskInfo(string Name, double UsedGb, double TotalGb,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsSystem = false);
 
 public sealed record CpuCoreReading(int Number, double? Temperature, double? ClockMhz, double? Load);
 
@@ -27,7 +30,8 @@ public sealed record PcSnapshot(double? Cpu, double? CpuTemp, string CpuName, do
     GpuInfo? Gpu, double NetDownBps, double NetUpBps, IReadOnlyList<DiskInfo> Disks, long UptimeSec,
     IReadOnlyList<GpuInfo>? Gpus = null, double? CpuPower = null, long Seq = 0, string? RunId = null,
     IReadOnlyList<CpuCoreReading>? CpuCores = null, double? CpuCoreMaxLoad = null,
-    double? CpuCoreVoltage = null, double? CpuCoresPower = null, double? SwapUsedGb = null, double? SwapTotalGb = null);
+    double? CpuCoreVoltage = null, double? CpuCoresPower = null, double? SwapUsedGb = null, double? SwapTotalGb = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PcBatteryReading? Battery = null);
 
 /// <summary>Samples CPU, RAM, network, disk and GPU metrics once a second.</summary>
 public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStore? config = null) : BackgroundService
@@ -140,7 +144,8 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                 CpuCoreVoltage: _cpuCoreVoltage,
                 CpuCoresPower: _cpuCoresPower,
                 SwapUsedGb: SwapGb(swapUsed, swapTotal).Used,
-                SwapTotalGb: SwapGb(swapUsed, swapTotal).Total));
+                SwapTotalGb: SwapGb(swapUsed, swapTotal).Total,
+                Battery: PcBatteryIfShown()));
         }
     }
 
@@ -194,9 +199,10 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
             Exception? failure = null;
             try
             {
-                var names = Gpus.ParseNvidiaNames(await RunAsync("nvidia-smi", "--query-gpu=index,name,driver_version --format=csv,noheader", ct));
+                var smi = NvidiaSmi(ToolProcess.Find); // looked up once per stream start, for the name query and the stream alike
+                var names = Gpus.ParseNvidiaNames(await RunAsync(smi, "--query-gpu=index,name,driver_version --format=csv,noheader", ct));
                 if (!Wanted()) continue; // turned off, or nothing reads the GPU any more: the stream is not started
-                var psi = new ProcessStartInfo("nvidia-smi",
+                var psi = new ProcessStartInfo(smi,
                     "--query-gpu=index,utilization.gpu,temperature.gpu,power.draw,power.limit,memory.used,memory.total,fan.speed,clocks.gr,clocks.mem " +
                     "--format=csv,noheader,nounits -lms 1000")
                 { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppPaths.NeutralCwd };
@@ -940,8 +946,10 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         // each volume is read once; one that fails is left out before the de-duplication, so it cannot hide a healthy one
         var read = drives.Select(ReadVolume).Where(v => v is not null).Select(v => v!.Value);
         if (!OperatingSystem.IsWindows()) read = read.DistinctBy(v => (v.Total, v.Free / (1L << 30)));
+        var systemRoot = SystemRoot();
         return read
-            .Select(v => new DiskInfo(DiskLabel(v.Name), Math.Round((v.Total - v.Free) / Gb), Math.Round(v.Total / Gb)))
+            .Select(v => new DiskInfo(DiskLabel(v.Name), Math.Round((v.Total - v.Free) / Gb), Math.Round(v.Total / Gb),
+                IsSystemVolume(v.Name, systemRoot)))
             .Take(MaxDisks)
             .ToList();
     }
@@ -973,6 +981,22 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
 
     private static long SafeSize(DriveInfo d) { try { return d.TotalSize; } catch { return 0; } }
 
+    /// <summary>Where the operating system runs from: Windows' own drive (not always C:), "/" elsewhere.</summary>
+    private static string SystemRoot()
+    {
+        if (!OperatingSystem.IsWindows()) return "/";
+        try { return Path.GetPathRoot(Environment.SystemDirectory) ?? ""; }
+        catch { return ""; }
+    }
+
+    /// <summary>Whether a volume's root (C:\, /) is the system root, so the panel's Drive option can default to it.</summary>
+    internal static bool IsSystemVolume(string root, string systemRoot)
+    {
+        if (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(systemRoot)) return false;
+        if (systemRoot == "/") return root == "/";
+        return string.Equals(root.TrimEnd('\\', '/'), systemRoot.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string DiskLabel(string name) =>
         OperatingSystem.IsWindows() ? name.TrimEnd('\\') : name == "/" ? "/" : Path.GetFileName(name.TrimEnd('/'));
 
@@ -989,6 +1013,9 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         catch { return "CPU"; }
 #endif
     }
+
+    /// <summary>The nvidia-smi to start: the full path when the usual folders hold one (a short-PATH user service, #1770), else the bare name.</summary>
+    internal static string NvidiaSmi(Func<string, string?> find) => find("nvidia-smi") ?? "nvidia-smi";
 
     private static async Task<string> RunAsync(string file, string args, CancellationToken ct)
     {

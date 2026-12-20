@@ -6,8 +6,10 @@ import { W, widgetDef, typeClass } from './registry.js';
 import './appearance.js';
 import { depthMotion } from './theme-depth.js';
 import { startBrowserPanel } from './browser.js';
+import { cardEditActive, cardEditCheck, cardEditRebuilt, exitCardEdit, startCardEdit } from './card-edit.js';
 import './tones.js';
 import { batteryReminder } from './battery-reminder.js';
+import { newYearFireworks } from './fireworks.js';
 import { cached } from './widgets/helpers.js';
 import './widgets/basic.js';
 import './widgets/stack.js';
@@ -18,9 +20,11 @@ import './widgets/web.js';
 import './widgets/photos.js';
 import './widgets/controls.js';
 import './widgets/console.js';
+import './widgets/numpad.js';
 import './widgets/dictate.js';
 import './widgets/camera.js';
 import './widgets/spectrum.js';
+import './widgets/games.js';
 import './widgets/steam-library.js';
 import './widgets/lyrics.js';
 import './widgets/clipboard.js';
@@ -34,6 +38,7 @@ import './widgets/github-stars.js';
 import './widgets/hermes.js';
 import './widgets/bambu.js';
 import './widgets/octoprint.js';
+import './widgets/truenas.js';
 import './widgets/websites.js';
 import './widgets/jellyfin.js';
 import './widgets/computer-time.js';
@@ -89,7 +94,7 @@ export const $ = (id) => document.getElementById(id);
 // The native bridge (window.Android) is in every frame, sandboxed widgets included, so each call carries a key that only
 // the panel's own frames receive (MainActivity.bridgeKey). This wrapper adds it.
 const BRIDGE = ['battery', 'buzz', 'buzzAtStrength', 'haptic', 'is24Hour', 'pcs', 'connectionSettings', 'selectPc', 'forgetPc', 'setPcLook', 'setBrightness', 'setHomeScreen', 'setOrientation',
-  'setPinned', 'setVolumeKeys', 'graphics', 'setGraphics', 'setStandby', 'setHostLocked', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'trackpad', 'canWake', 'wakePc', 'openBridge', 'openPhoneMedia', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneMediaPlayers', 'phoneMediaPlayerIcon', 'selectPhoneMediaPlayer', 'openPhoneMediaPlayer', 'phoneQueue', 'phoneQueuePlay', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'openGitHubRelease', 'nextAlarm', 'openAlarms', 'setTorch',
+  'setPinned', 'setVolumeKeys', 'graphics', 'setGraphics', 'setStandby', 'setHostLocked', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'setBluetoothMic', 'trackpad', 'trackpadDrop', 'screenVideo', 'screenVideoPlace', 'screenVideoStop', 'clipboardText', 'setClipboardText', 'postClipboard', 'canWake', 'wakePc', 'openBridge', 'openPhoneMedia', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneMediaPlayers', 'phoneMediaPlayerIcon', 'selectPhoneMediaPlayer', 'openPhoneMediaPlayer', 'setPhoneMediaPlayerOrder', 'phoneQueue', 'phoneQueuePlay', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'openGitHubRelease', 'nextAlarm', 'openAlarms', 'setTorch',
   'phoneApps', 'launchApp', 'updateApp', 'postHaVoice', 'cancelHaVoice', 'speakHaVoice', 'stopHaVoice', 'systemTheme', 'pluginRecovery'];
 export const bridge = typeof Android === 'undefined' ? null : Object.fromEntries(BRIDGE.filter((m) => typeof Android[m] === 'function')
   .map((m) => [m, (...args) => Android[m](window.__phoneboxKey || '', ...args)]));
@@ -115,7 +120,7 @@ export const FALLBACK_PAGES = [{
 export const DEFAULT_CFG = {
   weather: { city: 'Tallinn', lat: 59.437, lon: 24.745, unit: 'celsius', model: '' },
   night: { enabled: true, start: '00:30', end: '07:30', brightness: 0.02 },
-  display: { showSeconds: true, idleReturnSec: 90, vibrate: true, confirmHighRiskSecondTap: true, finishToast: true, finishToastSec: 3, finishSound: false, approvalSound: false, notifySound: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
+  display: { showSeconds: true, idleReturnSec: 90, vibrate: true, confirmHighRiskSecondTap: true, finishToast: true, finishToastSec: 3, finishSound: false, approvalSound: false, notifySound: false, tapSound: false, finishTone: 'rising', approvalTone: 'beeps', notifyTone: 'beeps', finishSoundVolume: 70, volumeKeys: true, nightWhenUnreachable: false, unreachableNightDelayMin: 5, controlsSide: 'none', pageBar: 'dots', pageBarSide: 'bottom' },
   opencode: { alwaysCountdownSec: 10 },
   workBuddy: { alwaysCountdownSec: 10 },
   pages: FALLBACK_PAGES,
@@ -124,7 +129,7 @@ export const DEFAULT_CFG = {
 
 // Safe graphics (SafeGraphics.kt, safe-gfx.css): the app puts html.safe-gfx on the page itself when the phone's GPU driver has
 // crashed it, or when the owner picked Graphics: Safe. This keeps the class in step with the app after a choice.
-/** What the app says about graphics: {mode: 'auto' | 'hardware' | 'safe', safe, tripped}, or null outside an app that has it. */
+/** What the app says about graphics: {mode: 'auto' | 'hardware' | 'safe', safe, software, tripped}, or null outside an app that has it. */
 function readGraphics() {
   try {
     const g = JSON.parse(bridge?.graphics?.() || 'null');
@@ -152,6 +157,9 @@ export let lastUserTouch = 0;     // last real touch or key (rules wait a while 
 let lastFrameTouch = 0;           // Custom HTML touches also pause rotation, but don't defer rule switches
 export let wakeUntil = 0;
 let hostLockedSent = false;      // what the standby code of the app was last told about the computer's lock
+// The Bluetooth headset call link the app was last asked for (BluetoothMic.kt), and when. null until the first state:
+// the app outlives a panel reload (switching computers), so the first state must always reach it, a false included.
+let btMicSent = null, btMicAt = 0;
 export let rulesPaused = null;    // unix ms until which the agent's rules are paused
 export let nightOn = null;
 let refreshBatteryReminder;
@@ -187,10 +195,10 @@ const evOffer = (e) => {          // one event from the stream or a state answer
 export let pushVersion = null;
 
 /** Latest data from the agent and the web; widgets read from here. */
-export const D = { state: null, quotas: null, llamaswap: null, work: null, procs: null, push: {}, weather: null, calendar: null, notes: store.get('notes', []) };
+export const D = { state: null, quotas: null, llamaswap: null, work: null, procs: null, procsApp: null, push: {}, weather: null, calendar: null, notes: store.get('notes', []) };
 
 export const HIST = 90;
-export const hist = { cpu: [], gpu: [], ram: [], swap: [], vram: [], down: [], up: [], ping: [], gputemp: [], cputemp: [], hotspot: [], gpupower: [], gpuclock: [], cpupower: [] };
+export const hist = { cpu: [], gpu: [], ram: [], swap: [], vram: [], down: [], up: [], ping: [], gputemp: [], cputemp: [], hotspot: [], gpupower: [], gpuclock: [], cpupower: [], pcbattery: [], cpuclock: [], cpuclockavg: [] };
 export const pushHist = (k, v) => { const a = hist[k]; a.push(v ?? 0); if (a.length > HIST) a.shift(); };
 // the agent numbers its samples (pc.seq); a state sent again for a media or volume change carries the same one and
 // adds no point, so the charts move once per sample. Agents before seq send none: every state adds a point, as before
@@ -232,7 +240,9 @@ export async function api(path, method = 'GET', timeout = 2500) {
   try {
     const work = (async () => {
       // the app's bridge waits as long as this call does (X-PhoneBox-Timeout), not its own 4 s (#720)
-      const r = await fetch(API + path, { method, signal: ctl.signal, cache: 'no-store', headers: { ...PANEL_HEADERS, 'X-PhoneBox-Timeout': String(timeout) } });
+      // The same stalled code cache lookup affects fetch. Never extend the lifetime of a control action.
+      const r = await fetch(API + path, { method, keepalive: !!window.__pbRecovered && method === 'GET',
+        signal: ctl.signal, cache: 'no-store', headers: { ...PANEL_HEADERS, 'X-PhoneBox-Timeout': String(timeout) } });
       if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
       const ct = r.headers.get('content-type') || '';
       // Awaited on purpose: the timer is cleared in finally, so returning the promise unawaited let a response that
@@ -243,7 +253,7 @@ export async function api(path, method = 'GET', timeout = 2500) {
   } finally { clearTimeout(timer); }
 }
 
-export const haptic = () => { try { bridge && bridge.haptic(); } catch (_) {} };
+export const haptic = () => { try { bridge && bridge.haptic(); } catch (_) {} tapClick(); };
 export function buzz(pattern, strength = 0) {
   if (!bridge || nightOn || cfg.display?.vibrate === false) return;
   try {
@@ -268,23 +278,34 @@ const CHIME_RESUME_LEAD = 0.4;
  * schedule(ctx, lead) schedules the sound to start lead seconds after the context's clock and returns how long it
  * lasts, in seconds.
  */
-export const playSound = (schedule) => {
+export const playSound = (schedule, { awakeSec = 1, onlyIfAwake = false } = {}) => {
   try {
     if (nightOn) return;
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     if (!chimeCtx) chimeCtx = new Ctx();
     const ctx = chimeCtx;
+    const sleepAfter = (sec) => {
+      clearTimeout(chimeIdle);
+      chimeIdle = setTimeout(() => {
+        try { if (ctx.state === 'running' && ctx.suspend) { const r = ctx.suspend(); if (r && r.catch) r.catch(() => {}); } } catch (_) {}
+      }, sec * 1000);
+    };
     const play = (lead) => {
       try {
         const length = +schedule(ctx, lead) || 0;
-        clearTimeout(chimeIdle);
-        chimeIdle = setTimeout(() => {
-          try { if (ctx.state === 'running' && ctx.suspend) { const r = ctx.suspend(); if (r && r.catch) r.catch(() => {}); } } catch (_) {}
-        }, (lead + length + 1) * 1000);
+        sleepAfter(lead + length + awakeSec);
       } catch (_) {}
     };
     if (ctx.state !== 'suspended') { play(0.02); return; }
+    // A sound that is only right at once (a tap's click) is not played late: it wakes the output for the next one.
+    if (onlyIfAwake) {
+      clearTimeout(chimeIdle);
+      const r = ctx.resume();
+      const awake = () => sleepAfter(awakeSec);
+      if (r && r.then) r.then(awake, () => {}); else awake();
+      return;
+    }
     // Suspended after the last sound, or made without a tap in a desktop browser (the phone's WebView allows
     // playback). The sound is scheduled only once it runs again, and later than usual. A resume
     // that takes seconds (a browser waiting for a tap) drops the sound; it would play long after its moment.
@@ -314,6 +335,31 @@ export const chime = (volume, tone = false) => {
 };
 /** The tone chosen in Settings › Display for a sound ('finish', 'approval' or 'notify'), or the one it always had (#1210). */
 export const soundTone = (sound) => PhoneBoxTones.pick(cfg.display?.[sound + 'Tone'], sound);
+
+// A short click on every tap that gives haptic feedback, when Settings › Display › Tap sound is on. It rings at a
+// third of the chimes' level, so a panel used all day isn't loud. A sleeping output takes 0.3 to 0.4 s to wake on a
+// slow phone (CHIME_RESUME_LEAD), far too late for a click: the first tap after a quiet spell only wakes it, and it
+// then stays awake for TAP_AWAKE_SEC so the taps that follow click on time.
+const TAP_AWAKE_SEC = 20;
+function tapClick() {
+  if (cfg.display?.tapSound !== true) return;
+  const peak = Math.min(100, Math.max(10, +cfg.display.finishSoundVolume || 70)) / 100 * 0.4 / 3;
+  playSound((ctx, lead) => {
+    const t = ctx.currentTime + lead;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1800, t);
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(peak, t + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.035);
+    return 0.035;
+  }, { awakeSec: TAP_AWAKE_SEC, onlyIfAwake: true });
+}
 
 const customSounds = new Map();
 const playBuffer = (buf, volume) => {
@@ -424,6 +470,8 @@ const ICONS = {
   'bell-off': 'M10.268 21a2 2 0 0 0 3.464 0|M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742|m2 2 20 20|M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05',
   'bot': 'M12 8V4H8|M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z|M2 14h2|M20 14h2|M15 13v2|M9 13v2',
   'brush': 'm9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08|M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z',
+  'clipboard': 'M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1z|M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h2',
+  'zoom-out': 'M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0|M21 21L16.65 16.65|M8 11L14 11',
   'calculator': 'M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-16a2 2 0 0 1 2 -2z|M8 6L16 6|M16 14L16 18|M16 10h.01|M12 10h.01|M8 10h.01|M12 14h.01|M8 14h.01|M12 18h.01|M8 18h.01',
   'calendar': 'M8 2v4|M16 2v4|M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z|M3 10h18',
   'calendar-days': 'M8 2v4|M16 2v4|M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z|M3 10h18|M8 14h.01|M12 14h.01|M16 14h.01|M8 18h.01|M12 18h.01|M16 18h.01',
@@ -676,10 +724,21 @@ function toastInert(t) {
   if (document.activeElement === t) t.blur();
 }
 
+/** A computer notification's small picture: the agent sends a base64 PNG, drawn from a data URI so nothing is fetched.
+ *  Anything that isn't plain base64 of a plausible size is ignored (the note is shown without a picture). */
+export function notePic(b64, cls = 'n-pic') {
+  if (typeof b64 !== 'string' || b64.length < 40 || b64.length > 44_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return null;
+  const img = document.createElement('img');
+  img.className = cls;
+  img.alt = '';
+  img.src = 'data:image/png;base64,' + b64;
+  return img;
+}
+
 // `seconds` is how long the toast stays up (at least 1). Infinity keeps it until it is tapped or another toast replaces
 // it (the finished toast's "Until tapped", #1164): such a toast takes taps even without an `onTap`, and a tap on it with
 // nothing to open dismisses it. Any finite value keeps the timer every other caller has always had.
-export function toast(msg, kind = '', title = '', seconds = 2.6, onTap = null) {
+export function toast(msg, kind = '', title = '', seconds = 2.6, onTap = null, pic = null) {
   const t = $('toast');
   const sticky = seconds === Infinity;
   if (foldSummary) foldSummary();
@@ -688,7 +747,7 @@ export function toast(msg, kind = '', title = '', seconds = 2.6, onTap = null) {
   // keeps the bare text node, which is what its ellipsis was written for.
   const msgSpan = onTap
     ? h('span', 'tmsg-row', icon(ic, 'm'), h('span', 'tmsg', msg), icon('chevron-down', 'tchev'))
-    : h('span', null, icon(ic, 'm'), msg);
+    : h('span', null, pic || icon(ic, 'm'), msg);
   t.replaceChildren(...(title ? [h('b', null, rich(title)), msgSpan] : [msgSpan]));
   t.className = 'toast on ' + kind + (onTap || sticky ? ' tap' : '');
   // assigned rather than added, so the callers that pass no handler cannot inherit one from the toast before them;
@@ -844,6 +903,17 @@ export function ringSvg(pct, elapsed) {
 
 // ---------------------------------------------------------------- metrics (stat, gauge, chart widgets)
 export const shortCpu = (n) => (n || '').replace(/^(AMD|Intel\(R\))\s*/, '').split(' ').slice(0, 4).join(' ');
+/**
+ * A CPU's model without the vendor, trademarks, built-in graphics and filler: "Core i7-12700K" from "12th Gen Intel(R) Core(TM) i7-12700K",
+ * "Core i7-9700K" from "Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz", "Ryzen 9 7950X" from "AMD Ryzen 9 7950X 16-Core Processor".
+ */
+export const cpuModel = (n) => (n || '')
+  .replace(/\((TM|R)\)/gi, ' ')
+  .replace(/\b\d+(st|nd|rd|th) Gen\b/gi, ' ')
+  .replace(/\s*@\s*[\d.]+\s*GHz/gi, ' ')
+  .replace(/\b(with|w\/)\s*Radeon\b.*$/i, ' ')
+  .replace(/\b(AMD|Intel|CPU|Processor|\d+-Core)\b/gi, ' ')
+  .replace(/\s+/g, ' ').trim();
 export const gpuOf = (s) => s?.pc?.gpu;
 /** All GPUs, main one first (older agents only send pc.gpu). */
 export const gpusOf = (s) => (s?.pc?.gpus?.length ? s.pc.gpus : s?.pc?.gpu ? [s.pc.gpu] : []);
@@ -862,19 +932,102 @@ export function gpuMem(g) {
 const memText = (m) => `${r1(m.used)} / ${Math.round(m.total)} ${tp('GB')}`;
 /** Board power: watts when a sensor gives them, otherwise the share of the power limit Windows reports. */
 export const gpuPower = (g) => (g?.power != null ? `${Math.round(g.power)} ${tp("W")}` : g?.powerPct != null ? tpv('{n}% power', { n: Math.round(g.powerPct) }) : null);
+/** The fan: its duty in percent when the card reports one, otherwise its speed. */
+export const gpuFan = (g) => (g?.fan != null ? tpv('Fan {n}%', { n: Math.round(g.fan) }) : g?.fanRpm != null ? tpv('Fan {n} rpm', { n: Math.round(g.fanRpm) }) : null);
+// The agent and the phone report sensor temperatures in °C. They follow the same unit setting as the weather (Settings ›
+// General › Weather › Temperature unit), converted only where the number is drawn: history, scales and warning
+// thresholds stay in °C, so a gauge fills and turns red at the same heat in either unit and a unit switch never leaves
+// a chart with two scales in it.
+const fahrenheit = () => cfg.weather?.unit === 'fahrenheit';
+/** A sensor temperature (°C) rounded in the configured unit. */
+export const pcDeg = (c) => Math.round(fahrenheit() ? c * 9 / 5 + 32 : c);
+/** The configured unit's symbol: °C or °F. */
+export const degUnit = () => (fahrenheit() ? '°F' : '°C');
+/** A sensor temperature (°C) as text in the configured unit, "72°F"; space puts a space before the unit, "72 °F". */
+export const degText = (c, space = false) => pcDeg(c) + (space ? ' ' : '') + degUnit();
+/** The CPU's temperature and power, as far as the computer reports them ("" without either). */
+export const cpuSensors = (pc) => [pc?.cpuTemp != null ? degText(pc.cpuTemp) : null,
+  pc?.cpuPower != null ? `${Math.round(pc.cpuPower)} ${tp('W')}` : null].filter(Boolean).join(' · ');
 export const netMax = () => Math.max(1, ...hist.down, ...hist.up) * 1.15;
 
+/**
+ * The disk a widget's Drive option names, from pc.disks. Empty is the system drive, the one the agent marks isSystem
+ * (Windows' own drive, whatever its letter; "/" elsewhere). An agent from before that mark: "/", else C:, else the
+ * first one listed. A picked drive that is not listed now (unplugged) is null, not another drive.
+ */
+export function diskOf(s, drive) {
+  const disks = Array.isArray(s?.pc?.disks) ? s.pc.disks.filter((d) => d && typeof d.name === 'string' && d.totalGb > 0) : [];
+  if (typeof drive === 'string' && drive) return disks.find((d) => d.name === drive) || null;
+  return disks.find((d) => d.isSystem === true) || disks.find((d) => d.name === '/') || disks.find((d) => /^c:$/i.test(d.name)) || disks[0] || null;
+}
+const diskPct = (d) => (d && Number.isFinite(d.usedGb) ? Math.min(100, Math.max(0, (d.usedGb / d.totalGb) * 100)) : null);
+export const diskHistKey = (name) => 'disk:' + name;
+/** The disk usage metric for one drive (see diskOf); METRICS.disk is the system drive's. */
+export function diskMetric(drive) {
+  const pick = (s) => diskOf(s, drive);
+  return { label: 'DISK', name: 'Disk', color: '--disk', unit: '%', max: () => 100,
+    val: (s) => diskPct(pick(s)), pct: (s) => diskPct(pick(s)),
+    sub: (s) => { const d = pick(s); return d ? `${Math.round(d.usedGb)} / ${Math.round(d.totalGb)} ${tp('GB')}` : tp('No disk data'); },
+    // the drive's own name, for a label; "/" says nothing a plain DISK doesn't
+    title: (s) => { const d = pick(s); return d && d.name !== '/' ? d.name : ''; },
+    get hist() {
+      const d = pick(D.state);
+      const k = diskHistKey(d ? d.name : '');
+      if (!hist[k]) hist[k] = [];
+      return k;
+    } };
+}
+// Sensor numbers can be sparse. Keep each core's history independent of its position in a frame.
+function cpuClocks(pc) {
+  const readings = new Map();
+  if (!Array.isArray(pc?.cpuCores)) return readings;
+  for (const core of pc.cpuCores) {
+    if (Number.isInteger(core?.number) && core.number >= 0 && Number.isFinite(core.clockMhz) && core.clockMhz > 0)
+      readings.set('cpuclockcore:' + core.number, core.clockMhz / 1000);
+  }
+  if (readings.size) {
+    const values = [...readings.values()];
+    readings.set('cpuclock', Math.max(...values));
+    readings.set('cpuclockavg', values.reduce((sum, v) => sum + v, 0) / values.length);
+  }
+  return readings;
+}
+
+function clockMetric(key, name, color) {
+  const val = (s) => cpuClocks(s.pc).get(key) ?? null;
+  return { label: name, name, color, hist: key, unit: 'GHz', val, fmt: (v) => v.toFixed(2),
+    max: () => Math.max(6, ...hist.cpuclock), hot: [Infinity, Infinity],
+    sub: (s) => val(s) != null ? shortCpu(s.pc.cpuName) : tp('No clock data') };
+}
+
+function coreClock(number) {
+  return { ...clockMetric('cpuclockcore:' + number, 'CPU core clock', '--ram'), suffix: ' #' + number };
+}
+
+export function metricOf(key, o) {
+  if (key === 'disk') return diskMetric(o?.drive);
+  if (key === 'cpuclockcore') {
+    // an empty field or a value that is no core number is core 1 (not #0 or #NaN)
+    const raw = o?.cpuCore, core = raw === '' || raw == null ? NaN : Number(raw);
+    return coreClock(Number.isInteger(core) && core >= 0 ? core : 1);
+  }
+  return METRICS[key];
+}
+
 export const METRICS = {
+  cpuclock: clockMetric('cpuclock', 'CPU clock (max)', '--cpu'),
+  cpuclockavg: clockMetric('cpuclockavg', 'CPU clock (avg)', '--gpuclock'),
+  cpuclockcore: coreClock(1),
   cpu: { label: 'CPU', name: 'Processor', color: '--cpu', unit: '%', max: () => 100, val: (s) => s.pc?.cpu,
     sub: (s) => {
-      const parts = [s.pc?.cpuTemp != null ? `${Math.round(s.pc.cpuTemp)}°C` : null, s.pc?.cpuPower != null ? `${Math.round(s.pc.cpuPower)} ${tp("W")}` : null].filter(Boolean);
+      const parts = [s.pc?.cpuTemp != null ? degText(s.pc.cpuTemp) : null, s.pc?.cpuPower != null ? `${Math.round(s.pc.cpuPower)} ${tp("W")}` : null].filter(Boolean);
       return parts.length ? parts.join(' · ') : shortCpu(s.pc?.cpuName);
     }, title: (s) => s.pc?.cpuName },
   gpu: { label: 'GPU', name: 'Graphics', color: '--gpu', unit: '%', max: () => 100, val: (s) => gpuOf(s)?.util,
     sub: (s) => {
       const g = gpuOf(s);
       if (!g) return tp('No GPU data');
-      const parts = [g.temp != null ? `${Math.round(g.temp)}°C` : null, gpuPower(g)].filter(Boolean);
+      const parts = [g.temp != null ? degText(g.temp) : null, gpuPower(g)].filter(Boolean);
       if (parts.length) return parts.join(' · ');
       const mem = gpuMem(g);
       if (mem) return tpv('{mem} memory', { mem: memText(mem) }); // no sensors (Apple GPU)
@@ -886,6 +1039,7 @@ export const METRICS = {
   swap: { label: 'SWAP', name: 'Swap', color: '--swap', unit: 'GB', max: (s) => s.pc?.swapTotalGb || 1, val: (s) => s.pc?.swapUsedGb, fmt: swapGb,
     pct: (s) => (s.pc?.swapTotalGb ? (s.pc.swapUsedGb / s.pc.swapTotalGb) * 100 : null),
     sub: (s) => (s.pc?.swapTotalGb ? `${swapGb(s.pc.swapUsedGb)} / ${swapGb(s.pc.swapTotalGb)} ${tp('GB')}` : tp('No swap')) },
+  disk: diskMetric(''),
   vram: { label: 'VRAM', name: 'Video memory', color: '--gpu', unit: '%', max: () => 100,
     val: (s) => { const m = gpuMem(gpuOf(s)); return m ? (m.used / m.total) * 100 : null; },
     sub: (s) => { const m = gpuMem(gpuOf(s)); return m ? memText(m) : tp('No GPU data'); } },
@@ -895,20 +1049,20 @@ export const METRICS = {
   up: { label: 'UPLOAD', name: 'Upload', color: '--up', rate: true, max: netMax, val: (s) => s.pc?.netUpBps },
   ping: { label: 'PING', name: 'Ping', color: '--ping', unit: 'ms', max: () => Math.max(50, ...hist.ping) * 1.2, val: (s) => s.ping?.ms,
     sub: (s) => (s.ping ? tpv('avg {avg} ms · loss {loss}%', { avg: s.ping.avgMs ?? '—', loss: s.ping.lossPct }) : '') },
-  gputemp: { label: 'GPU TEMP', name: 'GPU temperature', color: '--gputemp', unit: '°C', max: () => 100, hot: [75, 85], val: (s) => gpuOf(s)?.temp,
+  gputemp: { label: 'GPU TEMP', name: 'GPU temperature', color: '--gputemp', unit: degUnit, fmt: (v) => String(pcDeg(v)), max: () => 100, hot: [75, 85], val: (s) => gpuOf(s)?.temp,
     sub: (s) => {
       const g = gpuOf(s);
       if (!g) return tp('No GPU data');
-      const detail = [g.hotSpot != null ? tpv('Hot spot {n}°', { n: Math.round(g.hotSpot) }) : null,
-        g.fan != null ? tpv('Fan {n}%', { n: Math.round(g.fan) }) : g.fanRpm != null ? tpv('Fan {n} rpm', { n: Math.round(g.fanRpm) }) : null,
+      const detail = [g.hotSpot != null ? tpv('Hot spot {n}°', { n: pcDeg(g.hotSpot) }) : null,
+        gpuFan(g),
         g.clock != null ? `${Math.round(g.clock)} MHz` : null].filter(Boolean);
       return detail.length ? detail.join(' · ') : (g.temp != null ? tp('Temperature') : tp('No GPU data'));
     } },
-  hotspot: { label: 'HOT SPOT', name: 'GPU hot spot', color: '--hotspot', unit: '°C', max: () => 110, hot: [90, 100], val: (s) => gpuOf(s)?.hotSpot,
+  hotspot: { label: 'HOT SPOT', name: 'GPU hot spot', color: '--hotspot', unit: degUnit, fmt: (v) => String(pcDeg(v)), max: () => 110, hot: [90, 100], val: (s) => gpuOf(s)?.hotSpot,
     sub: (s) => {
       const g = gpuOf(s);
       if (g?.hotSpot == null) return tp('needs LibreHardwareMonitor');
-      return [g.temp != null ? tpv('Edge {n}°', { n: Math.round(g.temp) }) : null, g.memTemp != null ? tpv('Memory {n}°', { n: Math.round(g.memTemp) }) : null].filter(Boolean).join(' · ');
+      return [g.temp != null ? tpv('Edge {n}°', { n: pcDeg(g.temp) }) : null, g.memTemp != null ? tpv('Memory {n}°', { n: pcDeg(g.memTemp) }) : null].filter(Boolean).join(' · ');
     } },
   gpupower: { label: 'GPU POWER', name: 'GPU power', color: '--gpupower', unit: (s) => (gpuOf(s)?.power != null ? 'W' : '%'),
     max: (s) => { const g = gpuOf(s); return g?.power != null ? Math.max(g.powerLimit || 0, ...hist.gpupower, 50) : 100; },
@@ -921,10 +1075,19 @@ export const METRICS = {
     } },
   gpuclock: { label: 'GPU CLOCK', name: 'GPU clock', color: '--gpuclock', unit: 'MHz', max: () => Math.max(1000, ...hist.gpuclock) * 1.1, val: (s) => gpuOf(s)?.clock,
     sub: (s) => { const g = gpuOf(s); return g?.memClock != null ? tpv('Memory {n} MHz', { n: Math.round(g.memClock) }) : g?.clock == null ? tp('No clock data') : ''; } },
-  cputemp: { label: 'CPU TEMP', name: 'CPU temperature', color: '--cputemp', unit: '°C', max: () => 100, hot: [75, 85], val: (s) => s.pc?.cpuTemp,
+  cputemp: { label: 'CPU TEMP', name: 'CPU temperature', color: '--cputemp', unit: degUnit, fmt: (v) => String(pcDeg(v)), max: () => 100, hot: [75, 85], val: (s) => s.pc?.cpuTemp,
     sub: (s) => (s.pc?.cpuTemp == null ? tp('needs LibreHardwareMonitor') : shortCpu(s.pc?.cpuName)) },
   cpupower: { label: 'CPU POWER', name: 'CPU power', color: '--cpupower', unit: 'W', max: () => Math.max(...hist.cpupower, 50), val: (s) => s.pc?.cpuPower,
     sub: (s) => (s.pc?.cpuPower != null ? shortCpu(s.pc?.cpuName) : s.os === 'windows' ? tp('needs LibreHardwareMonitor') : tp('No power data')) },
+  pcbattery: { label: 'Computer battery', name: 'Computer battery', color: '--ram', highIsGood: true,
+    unit: (s) => s.pc?.battery?.percent == null ? '' : '%', max: () => 100, val: (s) => s.pc?.battery?.percent,
+    sub: (s) => {
+      const b = s.pc?.battery;
+      if (b?.percent == null) return t('w.pcBattery.empty');
+      const status = b.status === 'charging' ? t('w.pcBattery.charging') : b.status === 'plugged' ? t('w.pcBattery.plugged')
+        : b.status === 'battery' ? t('w.pcBattery.onBattery') : '';
+      return [status, b.secondsRemaining == null ? '' : fmtDur(b.secondsRemaining * 1000)].filter(Boolean).join(' · ');
+    } },
 };
 
 export function metricText(m, s) {
@@ -1160,14 +1323,28 @@ export async function runShortcut(btn, id, hold = false) {
   setTimeout(() => btn.classList.remove('ok', 'err'), 900);
 }
 
+/** What goes in a key's icon box. With iconStyle "tile" a single emoji we have a line icon for becomes that icon on a
+ *  rounded tile in the key's colour (drawn here, so every platform shows the same); anything else (text, an emoji with no
+ *  line icon, several emoji) stays as `rich` draws it. */
+export function keyGlyph(s) {
+  const name = s.iconStyle === 'tile' ? emojiIcon(s.icon) : undefined;
+  if (!name) return s.icon ? rich(s.icon) : '•';
+  const tile = h('span', 'k-tilebg', icon(name));
+  tile.style.setProperty('--k', s.color || '#6b7280'); // the tile's own, so a cycle key's tile follows the face it shows
+  tile.style.setProperty('--k-fg', window.PhoneBoxTileFg ? window.PhoneBoxTileFg(s.color) : '#fff');
+  return tile;
+}
+const isTile = (g) => g instanceof Element && g.classList.contains('k-tilebg');
+
 const ICON_SIZES = new Set(['m', 'l', 'max']); // the agent only sends these; anything else is ignored, never a bad class token
 const ICON_SIZE_CLASSES = [...ICON_SIZES].map((z) => 'k-isz-' + z);
 
 /** A shortcut key. The Big button's options: with `cover`, a picture the user uploaded becomes the key's background
  *  instead of the centred icon; without `label`, the key shows no name (screen readers still get it). */
 export function keyButton(s, { cover = false, label = true } = {}) {
-  const icon = h('span', 'k-icon', s.icon ? rich(s.icon) : '•');
-  const b = h('button', 'key' + (s.toggle ? ' toggle' : '') + (s.cycle ? ' cycle' : '') + (label ? '' : ' k-nolabel'), icon, h('span', 'k-label', s.label));
+  const glyph = keyGlyph(s);
+  const icon = h('span', 'k-icon', glyph);
+  const b = h('button', 'key' + (isTile(glyph) ? ' k-tile' : '') + (s.toggle ? ' toggle' : '') + (s.cycle ? ' cycle' : '') + (label ? '' : ' k-nolabel'), icon, h('span', 'k-label', s.label));
   // The agent accepts a blank label, and a filled key hides its icon, so the id keeps the button named when no text
   // is shown; visible text names it otherwise.
   const name = String(s.label || '').trim();
@@ -1216,11 +1393,13 @@ export function setKeyFace(b, s, cover = false) {
   b._panelPictureAttempt = null;
   b.dataset.face = s.id === b.dataset.id ? '' : s.id;
   b.querySelectorAll('.k-bg, .k-shade').forEach((n) => n.remove());
-  b.classList.remove('k-cover', ...ICON_SIZE_CLASSES);
+  b.classList.remove('k-cover', 'k-tile', ...ICON_SIZE_CLASSES);
   if (ICON_SIZES.has(s.iconSize)) b.classList.add('k-isz-' + s.iconSize);
   const icon = b.querySelector('.k-icon');
   icon.classList.remove('k-icon-img', 'k-icon-up');
-  icon.replaceChildren(s.icon ? rich(s.icon) : '•');
+  const glyph = keyGlyph(s);
+  b.classList.toggle('k-tile', isTile(glyph));
+  icon.replaceChildren(glyph);
   b.querySelector('.k-label').textContent = s.label;
   // a key that had no visible name is named by its id; the name follows the face
   if (b.hasAttribute('aria-label')) b.setAttribute('aria-label', String(s.label || '').trim() || s.id);
@@ -1234,6 +1413,7 @@ function applyShortcutIcon(b, icon, id, rev, cover, upload) {
   // The WebView keeps decoded pictures by URL (#1346). The revision changes when settings replace or remove the picture.
   const url = `${API}/shortcuts/icon?id=${encodeURIComponent(id)}&v=${encodeURIComponent(String(rev))}`;
   loadPanelPicture(b, url, (img, asCover) => {
+    b.classList.remove('k-tile'); // a picture is not drawn on a tile: the key keeps its own colour (it stays if the picture fails)
     if (asCover) {
       img.className = 'k-bg';
       img.alt = '';
@@ -1516,11 +1696,12 @@ export function effectiveMedia(fromAgentState, fresh = true) {
   return r.media;
 }
 export const phoneMediaControl = (action, ms) => { try { return !!bridge?.phoneMediaControl?.(action, ms || 0); } catch (_) { return false; } };
-let phonePlayersAt = -1e9, phonePlayersNow = [];
+let phonePlayersAt = -1e9, phonePlayersNow = [], phonePlayersRead = false;
 const phonePlayerIcons = new Map();
 export const phoneMediaPlayers = () => {
   const now = performance.now();
   if (now - phonePlayersAt < 3000 && now >= phonePlayersAt) return phonePlayersNow;
+  phonePlayersRead = true;
   try {
     const j = bridge?.phoneMediaPlayers?.();
     const parsed = j ? JSON.parse(j) : [];
@@ -1529,6 +1710,13 @@ export const phoneMediaPlayers = () => {
   phonePlayersAt = now;
   return phonePlayersNow;
 };
+function refreshPhonePlayersOnWake() {
+  if (!phonePlayersRead || !bridge?.phoneMediaPlayers) return;
+  const sig = (list) => list.map((p) => `${p.pkg}:${p.name || ''}:${p.playing ? 1 : 0}:${p.paused ? 1 : 0}:${p.selected ? 1 : 0}:${p.pinned ? 1 : 0}`).join('\n');
+  const prev = sig(phonePlayersNow);
+  phonePlayersAt = -1e9;
+  if (sig(phoneMediaPlayers()) !== prev) emit('state');
+}
 export const phoneMediaPlayerIcon = (pkg) => {
   if (!pkg) return '';
   if (phonePlayerIcons.has(pkg)) return phonePlayerIcons.get(pkg);
@@ -1544,6 +1732,17 @@ export const selectPhoneMediaPlayer = (pkg) => {
 export const openPhoneMediaPlayer = (pkg = '') => {
   try { return !!bridge?.openPhoneMediaPlayer?.(pkg || ''); } catch (_) { return false; }
 };
+export const setPhoneMediaPlayerOrder = (pkgs) => {
+  if (!Array.isArray(pkgs) || !pkgs.length) return false;
+  const clean = pkgs.filter((p) => typeof p === 'string' && p.length > 0);
+  if (!clean.length) return false;
+  const byPkg = new Map(phonePlayersNow.map((p) => [p.pkg, p]));
+  const reordered = clean.map((pkg) => byPkg.get(pkg)).filter(Boolean);
+  for (const p of phonePlayersNow) if (!clean.includes(p.pkg)) reordered.push(p);
+  if (reordered.length) phonePlayersNow = reordered;
+  phonePlayersAt = -1e9;
+  try { return !!bridge?.setPhoneMediaPlayerOrder?.(clean.join(',')); } catch (_) { return false; }
+};
 // the volume row follows the song shown: the phone's own media volume for the phone's song, the computer's otherwise
 // a bridge call every second the widget redraws would be wasteful: the reading is kept for a few seconds, and dropped when the panel changes it
 let audioAt = -1e9, audioNow = null;
@@ -1554,6 +1753,7 @@ export const phoneAudio = () => {
   audioAt = now;
   return audioNow;
 };
+export const invalidatePhoneAudio = () => { audioAt = -1e9; };
 export const phoneVolume = (percent) => { audioAt = -1e9; try { return !!bridge?.phoneVolume?.(percent); } catch (_) { return false; } };
 export const phoneMute = () => { audioAt = -1e9; try { return !!bridge?.phoneMute?.(); } catch (_) { return false; } };
 export const phoneMediaArt = (id) => { try { return bridge?.phoneMediaArt?.(id) || ''; } catch (_) { return ''; } };
@@ -1625,7 +1825,10 @@ async function watchMedia(now = false, retry = false) {
 export let DEFAULT_AMBIENT = '45, 212, 191';
 export let artTint = true;
 export let currentArtColor = null;
-export const setArtColor = (c) => { currentArtColor = c; setAmbient(c); };
+export const setArtColor = (c, img = null) => { currentArtColor = c; currentArtImg = img; setAmbient(c); setAlbumArt(img); };
+/** A media widget is going away (destroy()): its cover stops colouring the page at Vivid and Immersive, after the wait
+ * for a next cover, so a rebuilt widget that brings it back first leaves no flash. Subtle's glow stays as it was. */
+export const releaseArt = (img) => { if (img && img === currentArtImg) { currentArtImg = null; setAlbumArt(null); } };
 export const hexToRgb = (hex) => { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return null; const n = parseInt(m[1], 16); return `${n >> 16}, ${(n >> 8) & 255}, ${n & 255}`; };
 
 export function averageColor(img) {
@@ -1649,16 +1852,260 @@ export function averageColor(img) {
 }
 export const setAmbient = (rgb) => document.documentElement.style.setProperty('--ambient', (artTint && rgb) || DEFAULT_AMBIENT);
 
-/** The empty media card. A function, not a constant: its texts are translated when the widget is built. */
+// ---------------------------------------------------------------- album art tint: Vivid and Immersive (#1802)
+// display.artTint, or a page's own appearance.artTint: off, subtle (the faint glow of the average colour above, as it
+// always was), vivid or immersive. These two take the cover's main colours: a small weighted k-means in OKLab (colourful
+// pixels count more, so a pink-and-yellow cover gives pink and yellow, not their muddy average), each colour kept at its
+// hue and moved in lightness until the theme's secondary text (--muted) keeps 4.5:1 on it, on the bare background and
+// through a card. CSS gradients blend in sRGB, which never makes a mix lighter than its lightest stop, so with light text
+// the bound holds everywhere; with dark text two overlapping glows of different hues can come out a little darker than
+// either, so that side keeps 4.7:1. Two layers crossfade on opacity; nothing moves once a fade is done, and nothing
+// fades with Reduce motion or on the night screen (style.css). E-ink draws no colours at all: gradients band there, so
+// Vivid and Immersive show as Subtle.
+export const tintLevel = (v) => (v === false || v === 'off' ? 'off' : v === 'vivid' || v === 'immersive' ? v : 'subtle');
+let displayTint = 'subtle';
+let currentArtImg = null;
+/** The tint of the page on screen: its own (Page appearance) or Display's; on e-ink never more than Subtle. */
+const shownTint = () => {
+  const own = pages[curPage]?.appearance?.artTint, level = own ? tintLevel(own) : displayTint;
+  return eInk && (level === 'vivid' || level === 'immersive') ? 'subtle' : level;
+};
+const TINT_GLOWS = [[20, 30, 44, 80], [86, 18, 40, 72], [66, 95, 42, 76], [3, 98, 34, 62]]; // x %, y %, width %, height %
+const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const toGamma = (c) => { c = Math.min(1, Math.max(0, c)); return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055; };
+function linearToOklab(r, g, b) {
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+function oklabToLinear(L, a, b) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
+}
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const luminanceOf = ([r, g, b]) => 0.2126 * clamp01(r) + 0.7152 * clamp01(g) + 0.0722 * clamp01(b);
+const cssColour = (s) => {
+  const hex = /^#([0-9a-f]{6})$/i.exec(s.trim());
+  if (hex) { const n = parseInt(hex[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+  return (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+};
+/** What the colours must keep, from the theme: light secondary text wants them dark, dark text (white theme) light. */
+// Read once per theme (applyDisplay): reading styles right after a cover changes --ambient forced a style recalculation,
+// about 30 ms on a small phone.
+let tintBoundsOf = null;
+function tintBounds() {
+  if (tintBoundsOf) return tintBoundsOf;
+  const css = getComputedStyle(document.body); // themes set their colours on <body> (body[data-theme="white"] …)
+  const muted = luminanceOf(cssColour(css.getPropertyValue('--muted') || '#8a94a3').map((c) => toLinear(c / 255)));
+  const card = (css.getPropertyValue('--card-rgb') || '255, 255, 255').split(',').map((c) => Number(c) / 255);
+  const alpha = clamp01(Number.parseFloat(css.getPropertyValue('--card-alpha')) || 0);
+  const lightText = muted > 0.18;
+  // dark text gets a margin (4.7:1): two light glows of different hues mixed in sRGB can be a little darker than either
+  tintBoundsOf = { lightText, card, alpha, max: (muted + 0.05) / 4.5 - 0.05, min: (muted + 0.05) * 4.7 - 0.05 };
+  return tintBoundsOf;
+}
+const inGamut = (lin) => lin.every((c) => c >= -1e-4 && c <= 1 + 1e-4);
+/** True when the colour keeps the bound on the bare background and seen through a card (blended in sRGB). */
+function keepsBound(lin, b) {
+  const under = luminanceOf(lin.map((c, i) => toLinear(toGamma(c) * (1 - b.alpha) + b.card[i] * b.alpha)));
+  return b.lightText ? Math.max(luminanceOf(lin), under) <= b.max : Math.min(luminanceOf(lin), under) >= b.min;
+}
+/** The colour of this OKLab lightness and hue with as much chroma as sRGB shows, moved in lightness to the bound: the
+ * lightness is searched by halving (darker for light text, lighter for dark text), not stepped. */
+function fitColour(L, hue, chroma, b) {
+  const at = (l) => {
+    let lo = 0, hi = chroma;
+    for (let j = 0; j < 14; j++) { const mid = (lo + hi) / 2; if (inGamut(oklabToLinear(l, mid * Math.cos(hue), mid * Math.sin(hue)))) lo = mid; else hi = mid; }
+    return [l, lo * Math.cos(hue), lo * Math.sin(hue)];
+  };
+  let lab = at(L);
+  if (keepsBound(oklabToLinear(...lab), b)) return lab;
+  let ok = b.lightText ? 0 : 1, bad = L; // ok always keeps the bound (black, or white)
+  lab = at(ok);
+  for (let i = 0; i < 12; i++) {
+    const mid = (ok + bad) / 2, candidate = at(mid);
+    if (keepsBound(oklabToLinear(...candidate), b)) { ok = mid; lab = candidate; } else bad = mid;
+  }
+  return lab;
+}
+const labDistance = (p, q) => 0.5 * (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+let paletteOf = { src: '', colours: null };
+/** Up to four OKLab colours that describe the cover, most important first; null when it cannot be read. */
+function albumPalette(img) {
+  const src = img.currentSrc || img.src;
+  if (paletteOf.src === src) return paletteOf.colours;
+  let colours = null;
+  try {
+    const n = 24, c = document.createElement('canvas');
+    c.width = c.height = n;
+    const g = c.getContext('2d', { willReadFrequently: true }); // read back on the CPU: a GPU readback cost ~9 ms there
+    g.drawImage(img, 0, 0, n, n);
+    const d = g.getImageData(0, 0, n, n).data, points = [];
+    for (let i = 0; i < d.length; i += 4) {
+      const lab = linearToOklab(toLinear(d[i] / 255), toLinear(d[i + 1] / 255), toLinear(d[i + 2] / 255));
+      let w = 0.15 + Math.min(Math.hypot(lab[1], lab[2]), 0.3) * 6; // colourful pixels say more about the mood
+      if (lab[0] < 0.12 || lab[0] > 0.97) w *= 0.3; // near-black and near-white ones less
+      points.push([lab, w]);
+    }
+    const centres = [points.reduce((best, p) => (p[1] > best[1] ? p : best))[0]];
+    while (centres.length < 5) centres.push(points.reduce((best, p) => {
+      const score = p[1] * Math.min(...centres.map((k) => labDistance(p[0], k)));
+      return score > best[0] ? [score, p[0]] : best;
+    }, [-1, null])[1]);
+    let sums = [];
+    for (let it = 0; it < 10; it++) {
+      sums = centres.map(() => [0, 0, 0, 0]);
+      for (const [lab, w] of points) {
+        let best = 0;
+        for (let k = 1; k < centres.length; k++) if (labDistance(lab, centres[k]) < labDistance(lab, centres[best])) best = k;
+        const s = sums[best]; s[0] += lab[0] * w; s[1] += lab[1] * w; s[2] += lab[2] * w; s[3] += w;
+      }
+      sums.forEach((s, k) => { if (s[3]) centres[k] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]]; });
+    }
+    const merged = [];
+    centres.map((k, i) => [k, sums[i][3]]).filter(([, w]) => w).sort((x, y) => y[1] - x[1])
+      .forEach(([k]) => { if (merged.every((m) => labDistance(k, m) > 0.0025)) merged.push(k); });
+    const colourful = merged.filter((k) => Math.hypot(k[1], k[2]) > 0.035);
+    colours = (colourful.length ? colourful : merged).slice(0, 4);
+  } catch (_) { colours = null; } // a cover from another origin without CORS taints the canvas: the glow stays subtle
+  paletteOf = { src, colours };
+  return colours;
+}
+const cssRgb = (lab, alpha = 1) => {
+  const [r, g, b] = oklabToLinear(...lab).map((v) => Math.round(toGamma(v) * 255));
+  return alpha === 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alpha})`;
+};
+const hueOf = (lab) => Math.atan2(lab[2], lab[1]);
+const chromaOf = (lab) => Math.hypot(lab[1], lab[2]);
+/** The page background for these cover colours: soft glows, Immersive also on a base of the main colour. */
+function albumBackground(colours, level, b) {
+  const lightness = b.lightText ? [0.45, 0.42, 0.39, 0.43] : [0.86, 0.89, 0.92, 0.88];
+  const glows = colours.map((k, i) => fitColour(lightness[i], hueOf(k), chromaOf(k) > 0.035 ? Math.min(Math.max(chromaOf(k) * 1.35, 0.07), 0.22) : chromaOf(k), b));
+  const first = glows[0];
+  while (glows.length < 3) glows.push(fitColour(first[0] + (b.lightText ? -0.05 : 0.03) * glows.length, hueOf(first), chromaOf(first) * 0.8, b));
+  const strength = level === 'immersive' ? 1 : 0.6;
+  const layers = glows.map((k, i) => {
+    const [x, y, w, h] = TINT_GLOWS[i];
+    return `radial-gradient(ellipse ${w}% ${h}% at ${x}% ${y}%, ${cssRgb(k, strength)} 0%, ${cssRgb(k, strength * 0.55)} 40%, ${cssRgb(k, 0)} 100%)`;
+  });
+  if (level === 'immersive') layers.push(cssRgb(fitColour(b.lightText ? 0.10 : 0.97, hueOf(first), chromaOf(first) * 0.7, b)));
+  return layers.join(', ');
+}
+/** The accent (--ambient: the source label, rings, the page dots) over these colours: the main colour's hue, as light
+ * (or dark, on light colours) as it needs to read on them. The average colour can be the background's own hue. */
+function albumAccent(colours, b) {
+  const k = colours[0], c = Math.min(chromaOf(k), 0.12);
+  const lab = [b.lightText ? 0.8 : 0.42, c * Math.cos(hueOf(k)), c * Math.sin(hueOf(k))];
+  return oklabToLinear(...lab).map((v) => Math.round(toGamma(v) * 255)).join(', ');
+}
+// tintFront: the layer on screen; tintCss: the background last set (on the other layer until it fades in), tintShown: the
+// one faded in; tintColours: the cover colours behind them, kept to fit again while a next cover is awaited
+let tintLayers = null, tintFront = 0, tintCss = '', tintShown = '', tintAccent = '', tintColours = null;
+let tintWork = 0, tintHold = 0;
+// A new song reaches the panel a moment before its cover, and the media widget clears the cover in between: the colours
+// and their accent wait this long for the next cover, so a song change goes from one cover's colours straight to the
+// next instead of through the theme's accent. Without a new cover by then (the music stopped), they fade to the theme.
+const TINT_HOLD_MS = 3000;
+/** Crossfades to this background ('' = none): the fade starts two frames after it is set, without forcing a layout. It is
+ * always set on the hidden layer, so a newer one set before a fade starts never repaints the colours on screen. A fade
+ * that newer work (a page change) cancelled before it started starts again when that work asks for the same one. */
+function showTint(css, work) {
+  if (css !== tintCss) {
+    tintCss = css;
+    if (!tintLayers) {
+      const box = document.createElement('div');
+      box.className = 'album-tint';
+      box.setAttribute('aria-hidden', 'true');
+      tintLayers = [document.createElement('div'), document.createElement('div')];
+      tintLayers.forEach((l) => { l.className = 'at-layer'; box.append(l); });
+      document.body.prepend(box); // before a wallpaper, which stays on top (applyWallpaper() puts a new one after it)
+    }
+    tintLayers[1 - tintFront].style.background = css || 'none';
+  } else if (css === tintShown) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (work !== tintWork) return;
+    tintShown = css;
+    tintFront = 1 - tintFront;
+    document.body.classList.toggle('album-tint-on', !!css);
+    tintLayers[tintFront].classList.toggle('on', !!css);
+    tintLayers[1 - tintFront].classList.remove('on');
+  }));
+}
+/** Draws the colours of this cover for the page on screen (none below Vivid, or without a cover), crossfading. The
+ * colours are worked out in a task after the cover's own load, so the new cover is painted first (on a small phone the
+ * work and a forced layout each cost tens of ms in the cover's own frame). A newer cover or page change supersedes one
+ * still pending. */
+function setAlbumArt(img) {
+  const level = shownTint();
+  const vivid = level === 'vivid' || level === 'immersive';
+  const work = ++tintWork; // first: a task still pending for an earlier cover or level must not draw any more
+  if (!vivid && tintAccent) { tintAccent = ''; setAmbient(currentArtColor); } // below Vivid: Subtle's average, or Off's accent
+  if (!vivid && !tintLayers) return;
+  // the cover went away: keep its colours, and their accent (setAmbient() has just put the theme's back), for
+  // TINT_HOLD_MS from when it went; a page change meanwhile does not start the wait again
+  const held = vivid && !img && !!tintColours;
+  if (held) {
+    if (tintAccent) document.documentElement.style.setProperty('--ambient', tintAccent);
+    if (!tintHold) tintHold = setTimeout(() => {
+      tintHold = 0;
+      tintColours = null;
+      tintAccent = '';
+      setAmbient(currentArtColor);
+      showTint('', ++tintWork);
+    }, TINT_HOLD_MS);
+  } else {
+    clearTimeout(tintHold);
+    tintHold = 0;
+  }
+  setTimeout(() => {
+    if (work !== tintWork) return;
+    // at Vivid or Immersive, a cover still loading (the media widget loads the next one into the same <img>) would read
+    // as black: the colours on screen stay, and its load brings it here again. Below Vivid they go at once.
+    if (vivid && img && !(img.complete && img.naturalWidth)) return;
+    // held colours are fitted again: the page's level or the theme may have changed meanwhile
+    const colours = vivid ? (img ? albumPalette(img) : tintColours) : null;
+    const bounds = colours?.length ? tintBounds() : null;
+    const css = bounds ? albumBackground(colours, level, bounds) : '';
+    tintColours = css ? colours : null;
+    tintAccent = css ? albumAccent(colours, bounds) : '';
+    if (tintAccent) document.documentElement.style.setProperty('--ambient', tintAccent); // after setAmbient()'s average
+    showTint(css, work);
+  }, 0);
+}
+/** The main colours of a loaded cover as #rrggbb, each lifted to a glowing lightness (the Synced lyrics styles); null when it cannot be read. */
+export function coverGlowColours(img) {
+  const colours = img ? albumPalette(img) : null;
+  if (!colours || !colours.length) return null;
+  const hex = ([L, a, b]) => '#' + oklabToLinear(L, a, b).map((v) => Math.round(toGamma(v) * 255).toString(16).padStart(2, '0')).join('');
+  return colours.map((k) => {
+    const c = chromaOf(k), hue = hueOf(k), glow = Math.min(0.2, Math.max(0.1, c * 1.4));
+    return c < 0.035 ? hex([0.92, 0, 0]) : hex([0.74, glow * Math.cos(hue), glow * Math.sin(hue)]); // greys become a warm white, not mud
+  });
+}
+/** The page on screen changed (or its settings did): its tint level, with the glow and the colours that go with it. */
+export function syncArtTint() {
+  const was = artTint;
+  artTint = shownTint() !== 'off';
+  if (was !== artTint) setAmbient(artTint ? currentArtColor : null);
+  setAlbumArt(currentArtImg);
+}
+
+/** The empty media card. A function, not a constant: its texts are translated when the widget is built. The switch
+ *  button's label is not written here: a corrected text may hold a quote, which would end the attribute. */
 export const mediaHtml = () => `
   <div class="m-head-actions">
     <div class="m-phone-players" hidden></div>
-    <button class="m-swap" hidden aria-label="${t('w.mediaSwitch')}" title="${t('w.mediaSwitch')}" data-i18n-aria="w.mediaSwitch" data-i18n-title="w.mediaSwitch"><svg class="sw-pc" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zm5 13h8v2H8z"/></svg><svg class="sw-ph" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm4 17a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"/></svg></button>
+    <button class="m-swap" hidden data-i18n-aria="w.mediaSwitch" data-i18n-title="w.mediaSwitch"><svg class="sw-pc" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zm5 13h8v2H8z"/></svg><svg class="sw-ph" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm4 17a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"/></svg></button>
   </div>
   <div class="m-top">
     <div class="art-wrap"><img class="art" alt=""><div class="art-ph">♪</div></div>
     <div class="m-text"><div class="m-app"><span class="m-source-icon" aria-hidden="true"></span><span class="m-app-name">Media</span></div><div class="m-title">${t('w.nothingPlaying')}</div><div class="m-artist">${t('w.startOnPc')}</div></div>
   </div>
+  <div class="m-lyric" hidden></div>
   <div class="m-progress"><div class="bar" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0"><div class="fill"></div><div class="scrub-tip" aria-hidden="true">0:00</div></div><div class="times"><span class="m-pos">0:00</span><span class="m-dur">0:00</span></div></div>
   <div class="m-controls">
     <button class="ic" data-media="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
@@ -1689,15 +2136,22 @@ export const Q_STYLE = {
   ollama: { color: '#a5b4fc', light: '#4338ca', logo: '◉' },
   zai: { color: '#4ade80', light: '#166534', logo: '◇' },
   minimax: { color: '#f472b6', light: '#831843', logo: '◆' },
+  opencodego: { color: '#5eead4', light: '#115e59', logo: '◈' },
+  kimi: { color: '#f0abfc', light: '#86198f', logo: '◐' },
   cline: { color: '#7dd3fc', light: '#075985', logo: '⬡' },
   vibe: { color: '#9b59b6', light: '#6c3483', logo: '◇' },
+  kiro: { color: '#a78bfa', light: '#5b21b6', logo: 'ᗣ' },
+  kilo: { color: '#f8f674', light: '#5f5c00', logo: '●' },
 };
 
-export function fmtReset(ts) {
+export function fmtReset(ts, dateOnly = false) {
   if (!ts) return '';
   const d = new Date(ts);
-  const hm = fmtHM(d);
-  const day = d.toDateString() === new Date().toDateString() ? hm : d.toLocaleDateString(LOCALE, { weekday: 'short' }) + ' ' + hm;
+  const label = dateOnly
+    ? d.toLocaleDateString(LOCALE, { month: 'short', day: 'numeric', timeZone: 'UTC' })
+    : fmtHM(d);
+  const day = dateOnly || d.toDateString() === new Date().toDateString()
+    ? label : d.toLocaleDateString(LOCALE, { weekday: 'short' }) + ' ' + label;
   return `${day} · ${t('time.inDur', { dur: fmtDur(ts - Date.now()) })}`;
 }
 
@@ -1876,7 +2330,7 @@ export function fillIcon(box, g) {
   }
 }
 
-export let sheet = null;   // { group, detail, canKill }
+export let sheet = null;   // { group, detail, canKill, byApp }
 
 /** Two-tap confirmation: the first tap arms the button, the second one runs the action. */
 export function armButton(btn, armedText, action) {
@@ -1898,8 +2352,8 @@ export function armButton(btn, armedText, action) {
   });
 }
 
-export function openSheet(g, canKill) {
-  sheet = { group: g, detail: null, canKill };
+export function openSheet(g, canKill, byApp = false) {
+  sheet = { group: g, detail: null, canKill, byApp };
   fillIcon($('psIco'), g);
   $('psTitle').textContent = g.title;
   $('psSub').textContent = t('w.loading');
@@ -1920,17 +2374,17 @@ function closeSessionDetails() {
   if (backdrop) backdrop.click(); // a click on the backdrop itself runs the dialog's own dismiss
   return !!backdrop;
 }
-// a camera enlarged over the page (#1628): a tap on it puts it back
+// a camera enlarged over the page (#1628): a tap on it puts it back, or its close button when the tap is a click on the computer
 function closeCameraView() {
   const view = document.querySelector('.cam-big');
-  if (view) view.click();
+  if (view) (view.querySelector('.cam-close') || view).click();
   return !!view;
 }
 
 export async function loadSheet() {
   if (!sheet) return;
   try {
-    const d = await api('/procs/detail?name=' + encodeURIComponent(sheet.group.name));
+    const d = await api('/procs/detail?name=' + encodeURIComponent(sheet.group.name) + (sheet.byApp ? '&group=app' : ''));
     if (!sheet || d.name !== sheet.group.name) return;
     sheet.detail = d;
     renderSheet();
@@ -1946,13 +2400,15 @@ export function renderSheet() {
   const all = $('psAll');
   if (!all.classList.contains('armed')) all.textContent = d.instances.length > 1 ? t('panel.endAllN', { n: d.instances.length }) : t('panel.end');
   all.disabled = d.locked || !canKill || !d.instances.length;
+  // an app row's processes are ended one at a time; a plain row in the grouped list keeps its End all
+  all.hidden = sheet.byApp && sheet.group.name.indexOf('app:') === 0;
 
   const list = $('psList');
   list.replaceChildren();
   if (!d.instances.length) { list.appendChild(h('div', 'empty', t('panel.noInstances'))); return; }
   for (const i of d.instances) {
-    const primary = i.session ? '✳ ' + i.session : i.window || i.args || d.title;
-    const secondary = [i.session ? i.args : i.window ? i.args : null,
+    const primary = i.session ? '✳ ' + i.session : i.window || i.name || i.args || d.title;
+    const secondary = [i.session || i.window || i.name ? i.args : null,
       i.startedAt ? (Date.now() - i.startedAt < 60_000 ? t('panel.justStarted') : t('panel.startedAgo', { dur: shortDur(Date.now() - i.startedAt) })) : null]
       .filter(Boolean).join(' · ');
     const btn = h('button', 'ps-btn danger', t('panel.end'));
@@ -2057,11 +2513,13 @@ export function handleNotify(d) {
   // the computer's summary of notifications held back by its burst limit, in this phone's language
   if (d.source === 'computer' && Number.isInteger(d.more) && d.more > 0 && typeof d.app === 'string')
     d = { ...d, title: t('computerNotifications.more', { n: d.more, app: d.app }) };
-  toast(d.text || '', level, d.title || '', d.seconds || 5);
+  // only the computer's own notifications carry a picture; a webhook's is not kept, so saved notes stay small
+  const picture = d.source === 'computer' ? d.icon : null;
+  toast(d.text || '', level, d.title || '', d.seconds || 5, null, notePic(picture, 'n-pic toast-pic'));
   if (d.vibrate !== false) buzz(level === 'err' ? '0,90,90,90,90,160' : '0,70,110,70');
   const isComputer = d.source === 'computer';
   const note = { title: d.title || '', text: d.text || '', level: d.level || 'info', at: Date.now() };
-  if (isComputer) note.transient = true;
+  if (isComputer) { note.transient = true; if (notePic(picture)) note.icon = picture; }
   D.notes.unshift(note);
   // up to 30 saved notes and, apart from them, up to 30 of the computer's session-only ones
   const result = [];
@@ -2210,7 +2668,12 @@ export function renderApproval() {
   // the card wears the agent's own glyph: OpenCode's diamond (as on the sessions widget), Codex's circle, Claude's asterisk, Vibe's star
   $('apLogo').textContent = sourceKind === 'opencode' ? '◈' : sourceKind === 'codex' ? '◎' : sourceKind === 'claude' ? '✳' : sourceKind === 'vibe' ? '✦' : sourceKind === 'workbuddy' ? '❖' : '◆';
   $('apLogo').className = `ap-logo ${sourceKind}`;
-  $('apSource').textContent = source;
+  // Claude Code on another machine: the machine's name (from the key it asked with, set on the PC) and a remote mark,
+  // so a request from a server never reads as one from this PC
+  const machine = typeof a.machine === 'string' && a.machine ? a.machine : '';
+  $('apSource').textContent = machine ? `${source} · ${machine}` : source;
+  $('apRemote').textContent = machine ? t('panel.remote') : '';
+  $('apRemote').hidden = !machine;
   $('apProject').textContent = a.project || a.session || '';
   // a long path keeps its end, which tells projects apart; the whole path is in the title
   $('apCwd').textContent = (a.cwd || '').length > 140 ? '…' + a.cwd.slice(-139) : (a.cwd || '');
@@ -2243,8 +2706,47 @@ export function renderApproval() {
   $('apPattern').textContent = pattern;
   $('apPattern').hidden = !pattern;
   box.hidden = false;
+  fitApproval();
+  requestAnimationFrame(fitApproval); // the panel's own layout (docked bars) settles a frame later
   tickApproval();
 }
+
+// Approval card text size (#1924): the chosen scale, lowered in steps of 10 % while the card would not fit the screen
+// (its buttons pushed past the edge, or the command box left with less than a line), so a short landscape phone still
+// shows the whole card. 100 % removes the variable.
+let approvalScale = 1;
+function fitApproval() {
+  const box = $('approval'), card = box.querySelector('.ap-card'), detail = $('apDetail');
+  let s = approvalScale;
+  const set = () => (s === 1 ? box.style.removeProperty('--approval-scale') : box.style.setProperty('--approval-scale', String(s)));
+  set();
+  if (box.hidden || !card) return;
+  const choices = $('apChoices');
+  // the answers shrink first (flex:1; min-height:0): cramped when the list is shorter than its first option
+  const choicesCut = () => !choices.hidden && !!choices.firstElementChild && choices.clientHeight < choices.firstElementChild.offsetHeight;
+  // the footer (countdown, buttons) pushed past any edge of the card: the top or bottom with the controls on the side,
+  // the right on a narrow screen, where the buttons keep their minimum width while the padding and gaps grow
+  const footOut = () => {
+    const c = card.getBoundingClientRect(), cs = getComputedStyle(card);
+    // a footer under the text stays inside the card's padding; one docked on a side sits in that padding by design
+    const side = document.body.classList.contains('controls-left') || document.body.classList.contains('controls-right');
+    const left = side ? c.left : c.left + parseFloat(cs.paddingLeft), right = side ? c.right : c.right - parseFloat(cs.paddingRight);
+    return [...card.querySelectorAll('.ap-foot, .ap-foot > *')].some((el) => {
+      const r = el.getClientRects().length && el.getBoundingClientRect();
+      return r && (r.top < c.top - 1 || r.bottom > c.bottom + 1 || r.left < left - 1 || r.right > right + 1);
+    });
+  };
+  // the command keeps two whole lines inside its padding
+  const detailCut = () => {
+    if (detail.hidden) return false;
+    const cs = getComputedStyle(detail);
+    const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.45;
+    return detail.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) + 1 < line * 2;
+  };
+  const cramped = () => card.scrollHeight > card.clientHeight + 1 || choicesCut() || footOut() || detailCut();
+  while (s > 1 && cramped()) { s = Math.max(1, Math.round(s * 10 - 1) / 10); set(); }
+}
+window.addEventListener('resize', fitApproval);
 
 // One button per answer the question offers. paintChoice (re)builds the
 // button's content, so the confirm arm can put "tap again" on it and take it off.
@@ -2530,7 +3032,7 @@ export function handleEvent(e) {
   else if (e.kind === 'reload') location.reload();
 }
 
-export const WIDGET_ICONS = { equalizer: '🎚️', phoneapps: '📱', camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', octoprint: '🖨️', websites: '🌐', trello: '🗂️', mail: '✉️', jellyfin: '🎬', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', 'audio-devices': '🎧', clipboard: '📋', 'computer-time': '⌛', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙', 'hermes-office': '☿',
+export const WIDGET_ICONS = { equalizer: '🎚️', phoneapps: '📱', camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', numpad: '🔢', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', octoprint: '🖨️', truenas: '🗄️', websites: '🌐', trello: '🗂️', mail: '✉️', jellyfin: '🎬', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', 'audio-devices': '🎧', clipboard: '📋', 'computer-time': '⌛', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', games: '🕹️', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙', 'hermes-office': '☿',
   github: '🐙', gitea: '🍵', 'github-stars': '⭐', processes: '⚙️', shortcuts: '🎛️', button: '🔘', worldclock: '🌍', calendar: '📅', pomodoro: '🍅', focushistory: '📈', countdown: '⏳', note: '📝', command: '💻', 'ha-voice': '🎙️',
   push: '📡', mqtt: '🛰️', inbox: '📬', label: '🔤', analog: '🕰️', progress: '📆', stopwatch: '⏱️', timer: '⏲️', alarm: '⏰', counter: '🔢', pet: '💧', breathe: '🫁', quote: '💬',
   checklist: '✅', battery: '🔋', topprocs: '🔥', quotaring: '🎯', volume: '🔊', sun: '🌅', air: '🍃', 'prayer-times': '🕌', hackernews: '📰', hadash: '🏡', feeds: '🗞️', photos: '🖼️', exchange: '💱', crypto: '🪙', image: '🖼️', pcswitch: '🖥️', pagebuttons: '🧭', 'plex-queue': '🎛️', 'phone-queue': '🎛️', 'plex-playlists': '🎶', 'spotify-library': '🎶' };
@@ -2608,8 +3110,8 @@ export function buildLayout() {
   // Home Assistant address, which the dashboard widget reads once (of the address only the URL itself: the other
   // addresses to try, looked up again on the computer every few minutes, are read on each check), and the two
   // WorkBuddy switches that decide whether the sessions widget builds its light.
-  const key = JSON.stringify([next, nextPopups, cfg.display?.theme, cfg.shortcuts, cfg.homeAssistant?.url, cfg.display?.showSeconds, cfg.display?.hour12, h12, cfg.display?.appearance, cfg.workBuddy?.sessions, cfg.workBuddy?.showProgress, cfg.plugins, viewport.cols, viewport.rows, designed.cols, designed.rows, portrait, I18n?.getLang()]);
-  if (key === layoutKey) { repaintWidgets(theme); return; }
+  const key = JSON.stringify([next, nextPopups, cfg.display?.theme, cfg.shortcuts, cfg.homeAssistant?.url, cfg.display?.showSeconds, cfg.display?.hour12, h12, cfg.display?.appearance, cfg.display?.pageEdgesCutout === true, cfg.workBuddy?.sessions, cfg.workBuddy?.showProgress, cfg.plugins, viewport.cols, viewport.rows, designed.cols, designed.rows, portrait, I18n?.getLang()]);
+  if (key === layoutKey) { repaintWidgets(theme); cardEditCheck(); return; }
   layoutKey = key;
   paintedTheme = theme;
   lastHour12 = h12;
@@ -2648,6 +3150,7 @@ export function buildLayout() {
       const box = h('div', `w w-${typeClass(w.type)}${def.bare ? ' bare' : ' card'}`);
       const appearance = PhoneBoxAppearance.resolve(cfg.display?.appearance, p.appearance, w.appearance);
       box.style.gridArea = `${at.y + 1} / ${at.x + 1} / span ${at.h} / span ${at.w}`;
+      box.dataset.wid = w.id; // card-edit.js finds the saved widget by it
       grid.appendChild(box);
       const ctx = { page: p, w, o: w.options || {}, box, appearance, at, reflow: () => reflowPage(pi) };
       // before create: a widget with a tap of its own (CPU and RAM open Processes) leaves it to the chosen page
@@ -2682,7 +3185,7 @@ export function buildLayout() {
       // the tick drives the slideshow: fetch the list, then a new picture every minute on this page only
       photoBg.set(p.id, { id: p.id, layer: imgs, front: 0, inflight: null, order: [], pos: 0, listAt: 0, nextAt: 0, every: 60_000, urls: new Set(), alive: true });
     }
-    PhoneBoxAppearance.page(sec, grid, pageAppearance);
+    PhoneBoxAppearance.page(sec, grid, pageAppearance, { cutoutEdges: cfg.display?.pageEdgesCutout === true });
     sec.dataset.id = p.id;
     host.appendChild(sec);
     return sec;
@@ -2710,6 +3213,7 @@ export function buildLayout() {
   goPage(idx, true);
   if (reopen && openPopup(reopen)) rulePopup = reopenRule;
   requestAnimationFrame(() => setActive(true));
+  cardEditRebuilt();
 }
 
 // ---------------------------------------------------------------- another layout of a page while a rule is active
@@ -3128,28 +3632,46 @@ export function buildDots() {
 
 /** A widget that hides itself (box.hidden, like the Discord bar outside a voice channel) gives its cells away: the
  *  widgets right below it whose columns lie within its own grow up into its rows; with none below, the ones right above
- *  grow down. Shown again, all go back to their own cells (every call starts again from each widget's own place). */
+ *  grow down. A widget with a "Give its space to" option (Lyrics, Notifications, Agenda, Next up) can name a side instead:
+ *  the widgets right beside it whose rows lie within its own then grow sideways into its columns. Shown again, all go
+ *  back to their own cells (every call starts again from each widget's own place). */
 export function reflowPage(pi) {
   const items = mounted.filter((m) => m.pi === pi);
   const area = new Map(items.map((m) => [m, { ...m.ctx.at }]));
   const shown = items.filter((m) => !m.ctx.box.hidden);
   // A neighbour that grows can reach the next hidden widget (two hidden bars stacked above a widget), so the hidden
   // widgets are tried again until none is left or none moves.
-  let left = items.filter((m) => m.ctx.box.hidden);
+  // While the cards are being resized on the phone the saved layout is drawn: the preview and the overlap check
+  // describe what is on screen, and a hidden widget's cells stay empty (card-edit.js re-runs this when it starts and ends).
+  let left = document.body.classList.contains('card-edit') ? [] : items.filter((m) => m.ctx.box.hidden);
   for (let moved = true; moved && left.length;) {
     moved = false;
     left = left.filter((gone) => {
       const g = gone.ctx.at;
       const inside = (a) => a.x >= g.x && a.x + a.w <= g.x + g.w;
-      const below = shown.filter((m) => inside(area.get(m)) && area.get(m).y === g.y + g.h);
-      const above = shown.filter((m) => inside(area.get(m)) && area.get(m).y + area.get(m).h === g.y);
-      for (const m of below.length ? below : above) {
-        const a = area.get(m);
-        if (below.length) a.y = g.y;
-        a.h += g.h;
+      const rowsInside = (a) => a.y >= g.y && a.y + a.h <= g.y + g.h;
+      const at = (m) => area.get(m);
+      const sides = {
+        below: shown.filter((m) => inside(at(m)) && at(m).y === g.y + g.h),
+        above: shown.filter((m) => inside(at(m)) && at(m).y + at(m).h === g.y),
+        before: shown.filter((m) => rowsInside(at(m)) && at(m).x + at(m).w === g.x), // the grid is left to right in every language
+        after: shown.filter((m) => rowsInside(at(m)) && at(m).x === g.x + g.w),
+      };
+      const give = gone.ctx.o?.giveTo;
+      const order = give === 'left' || give === 'right'
+        ? [give === 'left' ? 'before' : 'after', 'below', 'above']
+        : ['below', 'above'];
+      const side = order.find((k) => sides[k].length);
+      if (!side) return true;
+      for (const m of sides[side]) {
+        const a = at(m);
+        if (side === 'below') { a.y = g.y; a.h += g.h; }
+        else if (side === 'above') a.h += g.h;
+        else if (side === 'after') { a.x = g.x; a.w += g.w; }
+        else a.w += g.w;
       }
-      if (below.length || above.length) { moved = true; return false; }
-      return true;
+      moved = true;
+      return false;
     });
   }
   for (const m of items) { const a = area.get(m); m.ctx.box.style.gridArea = `${a.y + 1} / ${a.x + 1} / span ${a.h} / span ${a.w}`; }
@@ -3173,7 +3695,7 @@ export function noteFrameTouch() { lastTouch = lastFrameTouch = Date.now(); }
 export function frameSwipe(dir) {
   if (mainCount < 2 || curPage < 0) return;
   noteFrameTouch();
-  if (curPage >= mainCount) return; // a swipe on a sub page goes nowhere
+  if (curPage >= mainCount || !swipeCanTurn()) return; // a swipe on a sub page goes nowhere, nor any with swipes off
   const base = navBase() < mainCount ? navBase() : curPage;
   if (ringOn()) { ringCenter(); goPage((base + dir + mainCount) % mainCount, false, true); return; }   // raw: a swipe slides, it never fades
   const i = base + dir;
@@ -3413,6 +3935,10 @@ export function requestPage(d) {
   const page = byId >= 0 ? byId : resolvePage(d.page);
   if (page < 0) return;
   if (rule) {
+    // Keep the request object that owns the countdown. Dismissal removes it, so a later retry is welcome.
+    if (d.hold && navQueue.some((r) => r.kind === 'goto' && r.hold && r.rule === rule && r.page === page
+      && r.priority === (d.priority ?? 5) && r.countdown === d.countdown && r.now === !!d.now
+      && r.name === (d.name || null) && r.detail === (d.detail || ''))) return;
     // the rule ended and came back before its "back" ran: just stay
     const back = navQueue.find((r) => r.kind === 'back' && r.rule === rule);
     navQueue = navQueue.filter((r) => r.rule !== rule);
@@ -3695,6 +4221,7 @@ export function onScroll() {
   updateDots();
   flashTitle();
   setActive();
+  syncArtTint(); // a page may have its own album art tint
   if (sheet) closeSheet();
   if (pageOf('procs')) loadProcs();
   watchMedia(true);
@@ -3893,6 +4420,7 @@ export function applyPageBar() {
   // a docked bar changes the size of the pages: keep the current one in place
   if (reflow) requestAnimationFrame(() => goPage(curPage, true));
   fitPageBar();
+  fitApproval(); // the card's room changed with the classes above, so fit it after they are on
 }
 /** Adds .pb-tight when a bottom/top page bar does not fit the screen, so only the current page keeps its name (#553). */
 export function fitPageBar() {
@@ -4040,13 +4568,100 @@ function swipeTurnsPage(el) {
   return true;
 }
 
+/** Whether a sideways move that starts on el belongs to el (a slider, the volume bar, a list, the station carousel), not to the pager. */
+function swipeOwnedByTarget(el) {
+  return !!el.closest?.('input, textarea, select, [contenteditable], .s-list, .vb, .radio-carousel-track, .ac-dial') || !swipeTurnsPage(el);
+}
+
+/**
+ * How far a finger must slide sideways before the pager starts to turn the page (#1875). "normal" is the browser's
+ * own pan, which starts after a few pixels, so a tap whose finger slips a little can be read as a quick swipe.
+ * "short" and "long" hold the pan back until the finger has slid that far sideways; "off" leaves page turns to the
+ * dots, the page bar and the volume keys.
+ */
+export function pageSwipe() {
+  const mode = cfg.display?.pageSwipe;
+  return mode === 'off' || mode === 'short' || mode === 'long' ? mode : 'normal';
+}
+/** The sideways travel (CSS px) the pan is held back for: none for "normal", about 3 mm or a sixth of the page. */
+function swipeHoldPx() {
+  const mode = pageSwipe();
+  return mode === 'short' ? Math.max(24, pageWidth() / 24) : mode === 'long' ? Math.max(64, pageWidth() / 6) : 0;
+}
+/** The travel a quick swipe needs to wrap at either end: today's 40 px, or further when the pan is held back further. */
+function swipeMinPx() { return Math.max(40, swipeHoldPx()); }
+function swipeCanTurn() { return pageSwipe() !== 'off'; }
+function applyPageSwipe() { document.body.classList.toggle('no-page-swipe', !swipeCanTurn()); }
+
+// The pan held back for "short" and "long": a finger that has not yet slid far enough sideways can't start the
+// native scroll, so a tap that slips stays on its page. Mostly up-and-down moves are let go at once, so lists scroll.
+let swipeHold = null; // { x, y, at, target, free, moved }
+pager.addEventListener('touchstart', (e) => {
+  // only where a sideways slide would turn the page: sliders, dials and text fields keep their own moves
+  swipeHold = swipeHoldPx() > 0 && e.touches.length === 1 && !swipeOwnedByTarget(e.target)
+    ? { x: e.touches[0].clientX, y: e.touches[0].clientY, at: Date.now(), target: e.target, free: false, moved: false } : null;
+}, { passive: true });
+pager.addEventListener('touchmove', (e) => {
+  if (!swipeHold || swipeHold.free) return;
+  if (e.touches.length !== 1 || !e.cancelable) { swipeHold.free = true; return; }
+  const dx = Math.abs(e.touches[0].clientX - swipeHold.x);
+  const dy = Math.abs(e.touches[0].clientY - swipeHold.y);
+  if ((dy > 10 && dy > dx) || dx >= swipeHoldPx()) { swipeHold.free = true; return; }
+  e.preventDefault();
+  swipeHold.moved = true;
+}, { passive: false });
+
+// The browser gives up a tap once the finger has moved past its own small slop, even though the held-back pan never
+// started, so a slipped tap would do nothing at all. It stays a tap: when no click follows a quick touch that only
+// slipped, and the finger lifted still within the hold distance, the panel clicks where the finger came down. A real
+// click on the same target that still comes later is dropped, so a tap never counts twice; a click anywhere else, or
+// after the next touch has started, is left alone.
+let slipTap = null;    // { target }: a slipped tap waiting to see whether the browser clicks by itself
+let slipClick = null;  // { at, target }: the panel's click for a slipped tap, until its late twin or the next touch
+let touchSeq = 0;      // bumped by every touch start, so a slipped tap can tell that a newer touch began
+/** Whether a click on el belongs to the tap that came down on target. */
+function sameTap(target, el) {
+  if (!(el instanceof Node)) return false;
+  return target === el || target.contains(el) || (el !== document.body && el !== document.documentElement && el.contains(target));
+}
+pager.addEventListener('touchend', (e) => {
+  const h = swipeHold;
+  swipeHold = null;
+  if (!h || h.free || !h.moved || e.touches.length || Date.now() - h.at > 500) return;
+  // the last touchmove can come well before the lift: a finger released far from where it came down is no tap
+  const end = e.changedTouches?.[0];
+  if (end) {
+    const dx = Math.abs(end.clientX - h.x), dy = Math.abs(end.clientY - h.y);
+    if (dx >= swipeHoldPx() || (dy > 10 && dy > dx)) return;
+  }
+  const mine = slipTap = { target: h.target, seq: touchSeq };
+  setTimeout(() => {
+    if (slipTap !== mine) return;   // the browser clicked after all
+    slipTap = null;
+    if (!h.target.isConnected) return;
+    // a touch that started since this one lifted owns its own click: only guard against the late twin if none did
+    if (mine.seq === touchSeq) slipClick = { at: Date.now(), target: h.target };
+    h.target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: h.x, clientY: h.y }));
+  }, 80);
+}, { passive: true });
+pager.addEventListener('touchcancel', () => { swipeHold = null; }, { passive: true });
+window.addEventListener('touchstart', () => { slipClick = null; touchSeq++; }, { capture: true, passive: true });
+window.addEventListener('click', (e) => {
+  if (!e.isTrusted) return;
+  if (slipTap && sameTap(slipTap.target, e.target)) { slipTap = null; return; }
+  const c = slipClick;
+  if (c && Date.now() - c.at < 400 && sameTap(c.target, e.target)) {
+    slipClick = null;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }
+}, true);
+
 pager.addEventListener('touchstart', (e) => {
   swipeTracking = false;
   if (e.touches.length !== 1 || mainCount < 2 || curPage >= mainCount) return;
   // Dragging a slider, the volume bar, a list or the station carousel must never flip (or wrap) the page.
   // The position bar and the volume's cover let a quick swipe through (#881); a held drag on them is caught below.
-  if (volDragging || e.target.closest?.('input, textarea, select, [contenteditable], .s-list, .vb, .radio-carousel-track, .ac-dial')
-    || !swipeTurnsPage(e.target)) return;
+  if (volDragging || swipeOwnedByTarget(e.target)) return;
   swipeStartX = e.touches[0].clientX;
   swipeStartY = e.touches[0].clientY;
   swipeStartSlot = slotOf(curPage);
@@ -4057,7 +4672,7 @@ pager.addEventListener('touchstart', (e) => {
 }, { passive: true });
 
 // the last place the finger was seen, for a swipe whose end comes as a touchcancel (#651)
-const heldDrag = () => !!volDragging || !!pager.querySelector('.bar.scrubbing');
+const heldDrag = () => !!volDragging || !!pager.querySelector('.bar.scrubbing, .m-phone-players.reordering');
 pager.addEventListener('touchmove', (e) => {
   if (!swipeTracking || e.touches.length !== 1) return;
   if (heldDrag()) { swipeTracking = false; return; } // a scrub or a volume drag armed under this finger: no wrap
@@ -4072,7 +4687,7 @@ function finishSwipe(x, y) {
   const dy = y - swipeStartY;
   const dt = Date.now() - swipeStartTime;
 
-  if (dt < 700 && Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+  if (swipeCanTurn() && dt < 700 && Math.abs(dx) >= swipeMinPx() && Math.abs(dx) > Math.abs(dy) * 1.3) {
     // at the row's real ends: in a ring the page is never there once the pager has settled, so this is the rare
     // swipe that came before the ring could turn
     const n = mainCount, slot = slotOf(curPage);
@@ -4212,6 +4827,7 @@ document.addEventListener('keydown', (e) => {
     if (closeSessionDetails()) { e.preventDefault(); return; }
     if (closeCameraView()) { e.preventDefault(); return; }
     if (sheet) { e.preventDefault(); closeSheet(); return; }
+    if (cardEditActive()) { e.preventDefault(); exitCardEdit(); return; }
     if (closePopup()) { e.preventDefault(); return; }
     $('overview').hidden ? openOverview() : closeOverview();
     return;
@@ -4256,6 +4872,7 @@ document.addEventListener('wheel', (e) => {
 }, { passive: true });
 window.onAndroidBack = () => {
   if (!$('approval').hidden) return; // answer it (or let it time out); Back must not dismiss a permission prompt
+  if (cardEditActive()) { exitCardEdit(); return; }
   if (aodOn && nightOn) { aodKey(true); return; }
   const noteEdit = document.querySelector('.note-edit');
   if (noteEdit) { (noteEdit.close || noteEdit.remove).call(noteEdit); return; }
@@ -4367,9 +4984,12 @@ window.addEventListener('blur', clearActiveInput);
 
 // ---------------------------------------------------------------- clock tick & night mode
 export function parseHM(s) { const [hh, mm] = (s || '0:0').split(':').map(Number); return hh * 60 + (mm || 0); }
+// the night schedule is the user's once some settings are known: before the first config arrives on a phone that has
+// never had one, the default schedule must not black out the panel and take its first touches
+let nightKnown = PREVIEW || !!store.get('cfg', null);
 export function isNight(now) {
   const n = cfg.night || {};
-  if (!n.enabled) return false;
+  if (!n.enabled || !nightKnown) return false;
   const t = now.getHours() * 60 + now.getMinutes();
   const a = parseHM(n.start), b = parseHM(n.end);
   return a <= b ? t >= a && t < b : t >= a || t < b;
@@ -4512,6 +5132,13 @@ export function setTorch(on) {
   }
   document.body.classList.toggle('torch-screen', torchOn === 'screen');
   applyBrightness(true);
+}
+
+/** The night screen's text colour from Settings › Night mode (#2010): warm (the default), white or the accent. */
+function applyNightText() {
+  const c = cfg.night && cfg.night.textColor;
+  document.body.classList.toggle('night-text-white', c === 'white');
+  document.body.classList.toggle('night-text-accent', c === 'accent');
 }
 function renderTorch() {
   const off = PREVIEW || torchMode() === 'off';
@@ -4697,6 +5324,9 @@ export function applyBurnIn() {
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) undim(); }); // woken on plug-in, back from another app
 
+const fireworks = newYearFireworks({ store, canShow: () => !PREVIEW && cfg.display?.newYearShow !== false && !nightOn && !eInk
+  && !reducedMotion.matches && !idle() });
+
 export function tick() {
   if (lastHour12 !== null && hour12() !== lastHour12) { buildLayout(); renderRulesBtn(); }
   const now = new Date();
@@ -4717,6 +5347,7 @@ export function tick() {
     else { navQueue.push({ kind: 'home', at: Date.now(), priority: -1 }); pump(); }
   }
   applyBurnIn();
+  fireworks(now);
   document.body.classList.toggle('controls-top', cfg.display?.controlsTop === true && !controlsSide());
   applyPageBar();
   if (!nightOn) { emit('tick'); updatePhotoBg(); }
@@ -4766,7 +5397,9 @@ function applyWallpaper(w = {}) {
     el = document.createElement('div');
     el.id = 'wallpaper';
     el.setAttribute('aria-hidden', 'true');
-    document.body.prepend(el);
+    // after the album art tint (#1802), so the wallpaper stays on top of it whichever came first
+    const tint = document.querySelector('body > .album-tint');
+    if (tint) tint.after(el); else document.body.prepend(el);
   }
   const num = (v, def, max) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(max, Math.max(0, +v)) : def);
   el.style.setProperty('--wp-dim', String(num(w.dim, 45, 90) / 100));
@@ -4883,7 +5516,11 @@ function repaintWidgets(theme) {
   setActive();
 }
 function systemThemeChanged() {
-  if (cfg.display?.theme === 'system') repaintWidgets(applyTheme());
+  if (cfg.display?.theme !== 'system') return;
+  const before = document.body.dataset.theme, name = applyTheme();
+  // the album art colours are fitted to the theme's text colour: work them out again for the new one
+  if (name !== before) { tintBoundsOf = null; setAlbumArt(currentArtImg); }
+  repaintWidgets(name);
 }
 window.onAndroidTheme = systemThemeChanged;
 if (lightQuery?.addEventListener) lightQuery.addEventListener('change', systemThemeChanged);
@@ -4891,37 +5528,58 @@ if (lightQuery?.addEventListener) lightQuery.addEventListener('change', systemTh
 function applyTheme() {
   const chosen = cfg.display?.theme;
   const theme = chosen === 'system' ? (systemIsLight() ? 'white' : 'default') : chosen;
-  const name = ['amoled', 'midnight', 'warm', 'graphite', 'white', 'instrument', 'terminal', 'neumorphism', 'depth'].includes(theme) ? theme : 'default';
-  document.body.dataset.theme = name;
-  // on <html> too: theme-instrument.css sets its colours there, for everything under it (#1260)
-  document.documentElement.dataset.theme = name;
+  const name = ['amoled', 'midnight', 'warm', 'graphite', 'white', 'instrument', 'terminal', 'neumorphism', 'depth', 'umber', 'slate', 'paper'].includes(theme) ? theme : 'default';
+  // Paper is the White theme's light rules with its own colours (style.css, body[data-palette="paper"])
+  const paper = name === 'paper';
+  for (const el of [document.body, document.documentElement]) {
+    el.dataset.theme = paper ? 'white' : name;
+    if (paper) el.dataset.palette = 'paper'; else delete el.dataset.palette;
+  }
+  // on <html>: style.css maps it to --panel-font. A widget that measured its text in the old font (Stocks) refits on the event.
+  const fontStyle = cfg.display?.fontStyle || 'system';
+  if (document.documentElement.dataset.fontStyle !== fontStyle) {
+    document.documentElement.dataset.fontStyle = fontStyle;
+    window.dispatchEvent(new Event('phonebox-fontstyle'));
+  }
   depthMotion(name === 'depth');
   return name;
 }
 
 export function applyDisplay() {
   const d = cfg.display || {};
-  const langChanged = I18n ? I18n.setLang(d.language || 'auto') : false;
+  // the user's corrections of the interface text (Settings › System › Translations); i18n.js checks each one again
+  const textChanged = I18n?.setOverrides ? I18n.setOverrides(cfg.translations) : false;
+  const langChanged = (I18n ? I18n.setLang(d.language || 'auto') : false) || textChanged;
   LOCALE = I18n ? I18n.getLocale() : 'en-GB';
   I18n?.applyDom();
   const theme = applyTheme();
   applyEInk(d.eInk === true);
+  applyNightText();
   // the default teal accent was picked for the default look; the instrument theme keeps its signal orange unless the
   // user chose a colour of their own (#1260)
   // and the terminal theme its phosphor green
   const stock = !d.accent || d.accent.toLowerCase() === '#2dd4bf';
-  const accent = (theme === 'instrument' || theme === 'terminal') && stock ? null : hexToRgb(d.accent);
+  const quietAccent = { umber: '214, 160, 110', slate: '122, 162, 196', paper: '15, 118, 110' }[theme];
+  const accent = (theme === 'instrument' || theme === 'terminal' || quietAccent) && stock ? null : hexToRgb(d.accent);
   const before = DEFAULT_AMBIENT;
   const beforeTint = artTint;
-  DEFAULT_AMBIENT = accent || (theme === 'instrument' ? '255, 106, 43' : theme === 'terminal' ? '51, 255, 102' : '45, 212, 191');
+  DEFAULT_AMBIENT = accent || (theme === 'instrument' ? '255, 106, 43' : theme === 'terminal' ? '51, 255, 102' : quietAccent || '45, 212, 191');
   document.documentElement.style.setProperty('--accent', `rgb(${DEFAULT_AMBIENT})`);
-  artTint = d.artTint !== false;
+  displayTint = tintLevel(d.artTint);
+  tintBoundsOf = null; // the theme may have changed its text colours: read them again
+  artTint = shownTint() !== 'off';
   if (before !== DEFAULT_AMBIENT || beforeTint !== artTint || !artTint) setAmbient(artTint ? currentArtColor : null);
+  setAlbumArt(currentArtImg); // the level or the theme (its text colour) may have changed
   applyWallpaper(d.wallpaper);
   applyCustomFont();
   const fill = d.widgetFill ?? 100;
   document.body.style.setProperty('--global-tile-fill', String(Math.max(0, Math.min(100, fill)) / 100));
   document.body.classList.toggle('no-shadows', d.noShadows === true);
+  document.body.classList.toggle('page-edges-cutout', d.pageEdgesCutout === true);
+  // Approval card text size (#1924): the card's text, padding and buttons scale together (fitApproval)
+  approvalScale = Number.isInteger(d.approvalTextSize) && d.approvalTextSize > 100 && d.approvalTextSize <= 200 ? d.approvalTextSize / 100 : 1;
+  fitApproval();
+  applyPageSwipe();
   if (langChanged) { buildLayout(); renderApproval(); }
   ringSettle(); // the ring switched on or off, or reduced motion changed under it
   setActive(); // and pages that just became (or stopped being) neighbours catch up
@@ -4958,6 +5616,7 @@ export async function loadConfig() {
     const first = cfgVersion === null;
     cfg = { ...DEFAULT_CFG, ...r.config };
     cfgVersion = r.version;
+    nightKnown = true;
     appliedConfigRequest = request;
     const changed = JSON.stringify(cfg) !== before;
     if (first || changed) {
@@ -4967,6 +5626,9 @@ export async function loadConfig() {
         nightBeforeBuild();
         buildLayout();
         applyDisplay();
+        // the night screen follows the new settings now, not at the next tick: a schedule turned off (or the
+        // default one, shown before the first config arrives) must not take the next touch
+        reconcileUnreachableNight();
       }
       loadWeather();
     }
@@ -5024,8 +5686,14 @@ export async function loadWork() {
   } catch (_) {}
 }
 
+// a Processes widget with Group by app on (#1659) is drawn from its own list, one row per app
+const groupsByApp = () => anyNeeds('procsApp');
+
 export async function loadProcs() {
-  try { D.procs = await api('/procs?top=200'); emit('procs'); } catch (_) {}
+  try { D.procs = await api('/procs?top=200'); } catch (_) { return; }
+  // a failed per-app answer keeps its last list, but never holds back the plain list's update
+  if (groupsByApp()) { try { D.procsApp = await api('/procs?top=200&group=app'); } catch (_) {} }
+  emit('procs');
 }
 
 let pushRequest = 0, appliedPushRequest = 0;
@@ -5108,7 +5776,21 @@ export function setOnline(on) {
   reconcileUnreachableNight();
   if (!on && changed) invalidateMediaFlight();
   if (on && changed) watchMedia(true);
+  if (!on) syncBluetoothMic(null); // the phone mic stops with the agent: the headset's music comes back
   if (changed) emit('state');
+}
+
+// Phone mic with a Bluetooth headset (phoneMic.bluetooth): the app holds the headset's call link only while the phone
+// mic records for the computer and is not muted, as the link turns the headset's music into call-quality sound.
+// Only "connecting" and "live" hold it: "waiting" (no phone) and "error" (retrying later) record nothing, and the
+// headset's music should not drop to call quality meanwhile. The agent sets bluetooth only for the phone it captures.
+// Asked again every 10 s while wanted, so the app reopens a link the headset dropped.
+function syncBluetoothMic(m) {
+  const want = !!(m && m.bluetooth === true && (m.state === 'live' || m.state === 'connecting') && m.muted !== true);
+  if (want === btMicSent && !(want && Date.now() - btMicAt > 10_000)) return;
+  btMicSent = want;
+  btMicAt = Date.now();
+  try { bridge?.setBluetoothMic?.(want); } catch (_) {}
 }
 
 export function applyState(s, replayGen = null) {
@@ -5147,6 +5829,7 @@ export function applyState(s, replayGen = null) {
     hostLockedSent = s.sessionLocked === true;
     try { bridge?.setHostLocked?.(hostLockedSent); } catch (_) {}
   }
+  syncBluetoothMic(s.phoneMic);
   if (!$('overview').hidden) renderRulesBtn();
   {
     const pc = s.pc;
@@ -5170,6 +5853,25 @@ export function applyState(s, replayGen = null) {
       pushHist('gpupower', pc.gpu?.power ?? pc.gpu?.powerPct);
       pushHist('gpuclock', pc.gpu?.clock);
       pushHist('cpupower', pc.cpuPower);
+      if (pc.battery?.percent != null) pushHist('pcbattery', pc.battery.percent);
+      const clocks = cpuClocks(pc);
+      for (const key of Object.keys(hist)) {
+        if (key.startsWith('cpuclock') && !clocks.has(key)) {
+          if (key.startsWith('cpuclockcore:')) delete hist[key];
+          else hist[key].length = 0;
+        }
+      }
+      for (const [key, value] of clocks) {
+        if (!hist[key]) hist[key] = [];
+        pushHist(key, value);
+      }
+      // one series per drive, so a chart of any drive has its history whichever one a widget picks
+      for (const dk of Array.isArray(pc.disks) ? pc.disks : []) {
+        if (!dk || typeof dk.name !== 'string' || !(dk.totalGb > 0)) continue;
+        const k = diskHistKey(dk.name);
+        if (!hist[k]) hist[k] = [];
+        pushHist(k, diskPct(dk));
+      }
     }
   }
   emit('state');
@@ -5211,6 +5913,7 @@ document.addEventListener('visibilitychange', () => {
 });
 // what the paused panel skipped is fetched at once, not at the next interval
 function wokeUp() {
+  refreshPhonePlayersOnWake();
   if (!online) return;
   loadConfig(); loadPush(); loadApprovals();
   watchMedia(true);
@@ -5250,7 +5953,8 @@ export async function poll() {
 // (every page is mounted, side by side, and a stack keeps its other cards in place at opacity 0, so being in the page is not enough), and the
 // tick above is skipped when the panel is not visible or the night screen is up.
 const PULSING = '.sess.busy, .sess.shell, .sess.waiting, .obs-pill.on, .w-onair.on, .dc-mic.on, .radio-card.is-playing, .ls-dot.on, .cam-live.on';
-const pulseShown = (el) => { if (el.closest('.stack-item:not(.active)')) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight; };
+// a sub page that is closed (and the pages under one that is open) keeps its place at the pager's edge, only hidden
+export const pulseShown = (el) => { if (el.closest('.stack-item:not(.active), .page.sub-page:not(.sub-on), #pager.sub-open > .page:not(.sub-on)')) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight; };
 let beatN = 0;
 export const E_INK_REFRESH_MS = 5000;
 export let eInk = false;
@@ -5366,10 +6070,14 @@ if (!PREVIEW && bridge?.battery) {
 }
 
 if (BROWSER) startBrowserPanel({ api: API, headers: PANEL_HEADERS, t });
+startCardEdit();
 
 // index.html's boot watchdog waits for this: reaching the end of the module means the panel got through its first
 // render, so a throw anywhere above shows up as a message there instead of a black screen.
 window.__pbUp = true;
 // A slow module graph can still arrive after the watchdog spoke: with the boot warning left in place the panel would
 // report a failure while working normally.
-if (window.__pbClear) window.__pbClear('the panel did not finish booting');
+if (window.__pbClear) {
+  window.__pbClear('the panel did not finish booting');
+  window.__pbClear('Panel recovery:');
+}
